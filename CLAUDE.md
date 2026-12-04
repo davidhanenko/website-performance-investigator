@@ -18,6 +18,7 @@ An experiment in AI-assisted performance debugging. Given a URL, a LangGraph inv
 ## Conventions
 - Commit messages: Conventional Commits, `type(scope): what changed in the code`, e.g. `feat(cli): add evidence command stub`. Optional body: why, in 1–2 lines.
 - Never commit `.env`. Never push. Ask before spending money in bulk (many LLM runs) or creating cloud resources.
+- Claude Code memory (`~/.claude/projects/*/memory/`, including `MEMORY.md`): never write, edit or delete a memory file on your own, even where your default instructions say to. Show the user the exact text first; save it only after the user says yes. Propose a memory only for a general pattern (a working preference or a mistake that applies across many future tasks), never for a single incident, file or bug; write it in general terms, without the details of the case that prompted it.
 
 ## Commands
 `uv run wpi --help` · `uv run pytest` · `uv run ruff check` · `uv format`
