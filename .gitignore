@@ -1,0 +1,9 @@
+.env
+runs/
+__pycache__/
+.venv/
+image.png
+init-spec.md
+
+/docs
+CLAUDE.local.md
