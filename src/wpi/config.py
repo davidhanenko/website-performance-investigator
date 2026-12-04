@@ -6,7 +6,7 @@ class Settings(BaseSettings):
 
     anthropic_api_key: str | None = None
     model: str = "anthropic:claude-sonnet-5-5"
-    openai_api_key: str | None = None
+    psi_api_key: str | None = None
 
 
 settings = Settings()

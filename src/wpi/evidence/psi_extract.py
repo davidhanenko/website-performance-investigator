@@ -1,0 +1,240 @@
+from wpi.evidence.models import Bundle, EvidenceItem
+
+# CrUX metric names in the report -> our short names
+FIELD_METRICS = {
+    "LARGEST_CONTENTFUL_PAINT_MS": "lcp",
+    "INTERACTION_TO_NEXT_PAINT": "inp",
+    "CUMULATIVE_LAYOUT_SHIFT_SCORE": "cls",
+    "FIRST_CONTENTFUL_PAINT_MS": "fcp",
+    "EXPERIMENTAL_TIME_TO_FIRST_BYTE": "ttfb",
+}
+
+# our short names -> Lighthouse audit ids
+LAB_METRICS = {
+    "lcp": "largest-contentful-paint",
+    "cls": "cumulative-layout-shift",
+    "tbt": "total-blocking-time",
+    "fcp": "first-contentful-paint",
+    "si": "speed-index",
+}
+
+# audits whose details list the files behind a problem
+RESOURCE_AUDITS = [
+    "render-blocking-insight",
+    "cache-insight",
+    "unused-javascript",
+    "image-delivery-insight",
+    "legacy-javascript-insight",
+    "duplicated-javascript-insight",
+    "third-parties-insight",
+]
+
+# fields kept from each file row; the rest is dropped
+RESOURCE_FIELDS = ("url", "source", "totalBytes", "wastedBytes", "wastedMs", "cacheLifetimeMs")
+MAX_ROWS = 5
+
+
+def is_failed(audit: dict | None) -> bool:
+    # score None = not applicable, >= 0.9 = passed
+    if audit is None:
+        return False
+    score = audit.get("score")
+    return score is not None and score < 0.9
+
+
+def field_level(report: dict) -> str:
+    url_data = report.get("loadingExperience", {})
+    if url_data.get("metrics") and not url_data.get("origin_fallback"):
+        return "url"
+    if report.get("originLoadingExperience", {}).get("metrics"):
+        return "origin"
+    return "none"
+
+
+def field_items(report: dict, level: str) -> list[EvidenceItem]:
+    if level == "none":
+        return []
+    section = "loadingExperience" if level == "url" else "originLoadingExperience"
+    metrics = report[section]["metrics"]
+
+    items = []
+    for google_name, name in FIELD_METRICS.items():
+        metric = metrics.get(google_name)
+        if metric is None:
+            continue
+        p75 = metric["percentile"]
+        if name == "cls":
+            p75 = p75 / 100  # CrUX sends CLS x100
+        items.append(
+            EvidenceItem(
+                id=f"psi.field.{name}",
+                source="psi",
+                kind="metric",
+                data={"p75": p75, "category": metric["category"]},
+            )
+        )
+    return items
+
+
+def lab_metric_items(audits: dict) -> list[EvidenceItem]:
+    items = []
+    for name, audit_id in LAB_METRICS.items():
+        audit = audits.get(audit_id)
+        if audit is None:
+            continue
+        items.append(
+            EvidenceItem(
+                id=f"psi.lab.{name}",
+                source="psi",
+                kind="metric",
+                data={"value": round(audit["numericValue"], 3), "score": audit["score"]},
+            )
+        )
+    return items
+
+
+def lcp_items(audits: dict) -> list[EvidenceItem]:
+    audit = audits.get("lcp-breakdown-insight")
+    if audit is None or "details" not in audit:
+        return []
+
+    items = []
+    # details holds two parts; find each by its type, not its position
+    for part in audit["details"]["items"]:
+        if part["type"] == "node":
+            items.append(
+                EvidenceItem(
+                    id="psi.lab.lcp-element",
+                    source="psi",
+                    kind="element",
+                    data={
+                        "selector": part.get("selector"),
+                        "label": part.get("nodeLabel"),
+                        "snippet": part.get("snippet", "")[:200],
+                    },
+                )
+            )
+        elif part["type"] == "table":
+            phases = {row["subpart"]: round(row["duration"]) for row in part["items"]}
+            items.append(
+                EvidenceItem(
+                    id="psi.lab.lcp-breakdown",
+                    source="psi",
+                    kind="breakdown",
+                    data=phases,
+                )
+            )
+    return items
+
+
+def resource_items(audits: dict) -> list[EvidenceItem]:
+    items = []
+    for audit_id in RESOURCE_AUDITS:
+        audit = audits.get(audit_id)
+        if not is_failed(audit):
+            continue
+
+        rows = audit.get("details", {}).get("items", [])[:MAX_ROWS]
+        files = [
+            {
+                k: (round(v) if isinstance(v, float) else v)
+                for k, v in row.items()
+                if k in RESOURCE_FIELDS
+            }
+            for row in rows
+        ]
+        items.append(
+            EvidenceItem(
+                id=f"psi.lab.{audit_id.removesuffix('-insight')}",
+                source="psi",
+                kind="resources",
+                data={
+                    "title": audit["title"],
+                    "savings": audit.get("metricSavings"),
+                    "files": files,
+                },
+            )
+        )
+    return items
+
+
+def source_name(source: str | dict) -> str | None:
+    # a source is plain text or a {url, line, column} location
+    if isinstance(source, str):
+        return source
+    if "url" in source:
+        return f"{source['url']}:{source.get('line', 0)}"
+    return source.get("value")
+
+
+def reflow_items(audits: dict) -> list[EvidenceItem]:
+    audit = audits.get("forced-reflow-insight")
+    if not is_failed(audit):
+        return []
+
+    rows = []
+    for part in audit.get("details", {}).get("items", []):
+        for row in part.get("items", []):
+            if "reflowTime" in row:
+                rows.append({"source": source_name(row["source"]), "ms": round(row["reflowTime"])})
+    rows.sort(key=lambda r: r["ms"], reverse=True)
+    return [
+        EvidenceItem(
+            id="psi.lab.forced-reflow",
+            source="psi",
+            kind="resources",
+            data={"title": audit["title"], "files": rows[:MAX_ROWS]},
+        )
+    ]
+
+
+def longest_chain(chains: dict) -> list[dict]:
+    # each level has one child marked isLongest; follow it down
+    path = []
+    node = next((c for c in chains.values() if c.get("isLongest")), None)
+    while node:
+        path.append(
+            {
+                "url": node["url"],
+                "end_ms": round(node["navStartToEndTime"]),
+                "bytes": node["transferSize"],
+            }
+        )
+        node = next((c for c in node["children"].values() if c.get("isLongest")), None)
+    return path
+
+
+def chain_items(audits: dict) -> list[EvidenceItem]:
+    audit = audits.get("network-dependency-tree-insight")
+    if not is_failed(audit):
+        return []
+
+    data = {"title": audit["title"]}
+    # sections differ by value type, not by position
+    for section in audit.get("details", {}).get("items", []):
+        value = section.get("value", {})
+        if value.get("type") == "network-tree":
+            data["longest_ms"] = round(value["longestChain"]["duration"])
+            data["chain"] = longest_chain(value["chains"])
+        elif value.get("type") == "table" and section.get("title") == "Preconnect candidates":
+            data["preconnect_candidates"] = value["items"][:MAX_ROWS]
+    return [EvidenceItem(id="psi.lab.network-chain", source="psi", kind="chain", data=data)]
+
+
+def build_bundle(report: dict, device: str) -> Bundle:
+    audits = report["lighthouseResult"]["audits"]
+    level = field_level(report)
+    items = (
+        field_items(report, level)
+        + lab_metric_items(audits)
+        + lcp_items(audits)
+        + resource_items(audits)
+        + reflow_items(audits)
+        + chain_items(audits)
+    )
+    return Bundle(
+        url=report["lighthouseResult"]["finalUrl"],
+        device=device,
+        field_level=level,
+        items=items,
+    )
