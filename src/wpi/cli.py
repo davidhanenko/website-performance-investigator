@@ -1,10 +1,13 @@
 import asyncio
+from pathlib import Path
 from urllib.parse import urlparse
 
 import typer
 
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
+from wpi.evidence.trace import record_trace
+from wpi.evidence.trace_extract import build_trace_items
 from wpi.runs import create_run_dir, create_run_file
 
 app = typer.Typer()
@@ -16,6 +19,15 @@ async def fetch_all(url: str) -> list[dict]:
     return await asyncio.gather(*(fetch_psi(url, device) for device in DEVICES))
 
 
+async def record_all(url: str, run_dir: Path) -> list[dict[str, str]]:
+    # one Chrome at a time: two throttled Chromes would share the CPU and skew timings
+    return [await record_trace(url, device, run_dir) for device in DEVICES]
+
+
+async def collect_evidence(url: str, run_dir: Path):
+    return await asyncio.gather(fetch_all(url), record_all(url, run_dir))
+
+
 @app.callback()
 def main() -> None:
     """WPI-AI: website performance investigator."""
@@ -25,11 +37,18 @@ def main() -> None:
 def evidence(url: str) -> None:
     """Collect performance evidence for a URL."""
 
-    reports = asyncio.run(fetch_all(url))
     run_dir = create_run_dir(urlparse(url).hostname)
+    reports, raws = asyncio.run(collect_evidence(url, run_dir))
 
-    for device, report in zip(DEVICES, reports, strict=True):
+    for device, report, raw in zip(DEVICES, reports, raws, strict=True):
+        # create run file for the PSI report
         create_run_file(run_dir, f"psi-{device}.json", report)
+        # create run file for the raw trace data from Chrome MCP
+        create_run_file(run_dir, f"mcp-{device}.json", raw)
+        # build bundle for the PSI report
         bundle = build_bundle(report, device)
+        # add combined trace items to the bundle
+        bundle.items += build_trace_items(raw)
+        # create run file for the combined bundle
         create_run_file(run_dir, f"bundle-{device}.json", bundle.model_dump())
         typer.echo(bundle.model_dump_json(indent=2))
