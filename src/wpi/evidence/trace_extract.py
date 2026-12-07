@@ -133,7 +133,7 @@ def insight_items(raw: dict[str, str]) -> list[EvidenceItem]:
         )
     return items
 
-
+# Build request items from raw request data
 def request_items(requests: str, page_url: str) -> list[EvidenceItem]:
     urls = REQUEST.findall(requests)[:MAX_REQUESTS]
     if not urls:
@@ -144,7 +144,7 @@ def request_items(requests: str, page_url: str) -> list[EvidenceItem]:
         EvidenceItem(id="trace.requests", source="trace", kind="resources", data={"files": files})
     ]
 
-
+# Build all trace items from raw trace data
 def build_trace_items(raw: dict[str, str]) -> list[EvidenceItem]:
     trace = raw["trace"]
     page_url = PAGE_URL.search(trace).group(1)
