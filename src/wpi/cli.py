@@ -9,6 +9,7 @@ from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.trace import record_trace
 from wpi.evidence.trace_extract import build_trace_items
 from wpi.runs import create_run_dir, create_run_file
+from wpi.graph.build import build_graph
 
 app = typer.Typer()
 
@@ -52,3 +53,15 @@ def evidence(url: str) -> None:
         # create run file for the combined bundle
         create_run_file(run_dir, f"bundle-{device}.json", bundle.model_dump())
         typer.echo(bundle.model_dump_json(indent=2))
+
+
+@app.command()
+def investigate(url: str, device: str = 'mobile', from_run: Path | None = None) -> None:
+    """Investigate why a URL is slow; if slow."""
+
+    run_dir = from_run or create_run_dir(urlparse(url).hostname)
+    graph = build_graph(replay=from_run is not None)
+    state = asyncio.run(graph.ainvoke(
+        {'url': url, 'device': device, 'run_dir': run_dir}))
+    typer.echo(
+        f"{len(state['items'])} items, field data: {state['field_level']}")
