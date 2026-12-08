@@ -63,5 +63,4 @@ def investigate(url: str, device: str = 'mobile', from_run: Path | None = None) 
     graph = build_graph(replay=from_run is not None)
     state = asyncio.run(graph.ainvoke(
         {'url': url, 'device': device, 'run_dir': run_dir}))
-    typer.echo(
-        f"{len(state['items'])} items, field data: {state['field_level']}")
+    typer.echo(state["comparison"].model_dump_json(indent=2))

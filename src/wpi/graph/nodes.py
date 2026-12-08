@@ -8,6 +8,9 @@ from wpi.evidence.trace import record_trace
 from wpi.evidence.trace_extract import build_trace_items
 from wpi.graph.state import InvestigationState
 from wpi.runs import create_run_file
+from wpi.graph.prompts import COMPARE_SYSTEM, format_evidence
+from wpi.graph.schemas import Comparison
+from wpi.llm import get_model
 
 
 def log(node: str, event: str) -> None:
@@ -32,8 +35,21 @@ async def collect_trace(state: InvestigationState) -> None:
     return {"items": items}
 
 
-# temporary for dev mode
+async def compare(state: InvestigationState) -> dict:
+    log("compare", "start")
+    model = get_model().with_structured_output(Comparison, method="json_schema")
+    result = await model.ainvoke([("system", COMPARE_SYSTEM), ("human", format_evidence(state))])
+    # the model's citations are checked in code, not trusted
+    cited = {i for f in result.findings for i in f.evidence_ids}
+    unknown = cited - {item.id for item in state["items"]}
+    if unknown:
+        raise ValueError(
+            f"compare cited unknown evidence ids: {sorted(unknown)}")
+    log("compare", f"done, {len(result.findings)} findings")
+    return {"comparison": result}
 
+
+# temporary for dev mode
 
 def read_file(run_dir: Path, filename: str) -> dict:
     return json.loads((run_dir / filename).read_text())
