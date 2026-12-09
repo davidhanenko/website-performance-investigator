@@ -13,4 +13,8 @@ class InvestigationState(TypedDict):
     field_level: Literal['url', 'origin', 'none']
     # parallel collectors both write items; the reducer concatenates instead of conflicting
     items: Annotated[list[EvidenceItem], operator.add]
+    html: str
     comparison: Comparison
+    # overwritten by each mapping pass, so a wider second pass replaces the first
+    source_items: list[EvidenceItem]
+    source_scope: Literal["cited", "all"]

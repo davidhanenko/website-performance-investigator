@@ -8,8 +8,8 @@ from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.trace import record_trace
 from wpi.evidence.trace_extract import build_trace_items
-from wpi.runs import create_run_dir, create_run_file
 from wpi.graph.build import build_graph
+from wpi.runs import create_run_dir, create_run_file
 
 app = typer.Typer()
 
@@ -64,3 +64,5 @@ def investigate(url: str, device: str = 'mobile', from_run: Path | None = None) 
     state = asyncio.run(graph.ainvoke(
         {'url': url, 'device': device, 'run_dir': run_dir}))
     typer.echo(state["comparison"].model_dump_json(indent=2))
+    for item in state["source_items"]:
+        typer.echo(item.model_dump_json())

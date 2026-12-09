@@ -9,6 +9,8 @@ class Settings(BaseSettings):
 
     effort: str = "medium"
     model: str = "anthropic:claude-sonnet-5-5"
+    naming_model: str = "anthropic:claude-haiku-5-5"
+    naming_effort: str = "low"
     psi_api_key: str | None = None
 
 

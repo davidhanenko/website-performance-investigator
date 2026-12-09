@@ -94,5 +94,6 @@ async def record_trace(url: str, device: Device, run_dir: Path) -> dict[str, str
         raw["requests"] = await call_text(session, "list_network_requests", {
             "pageId": page, "resourceTypes": ["script", "stylesheet"],
         })
+        raw["dom"] = await call_text(session, "evaluate_script", {"pageId": page, "function": "() => document.documentElement.outerHTML"})
 
     return raw
