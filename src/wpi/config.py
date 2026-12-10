@@ -13,5 +13,8 @@ class Settings(BaseSettings):
     naming_effort: str = "low"
     psi_api_key: str | None = None
 
+    # longest one Chrome load may take before it counts as failed
+    load_limit_s: int = 180
+
 
 settings = Settings()

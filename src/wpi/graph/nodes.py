@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime
 from pathlib import Path
@@ -5,6 +6,7 @@ from pathlib import Path
 import httpx
 from langgraph.graph import END
 
+from wpi.config import settings
 from wpi.evidence.crux import fetch_cwv, judge
 from wpi.evidence.models import CwvCheck
 from wpi.evidence.psi import fetch_psi
@@ -49,18 +51,38 @@ def route_gate(state: InvestigationState) -> str | list[str]:
     return ["collect_psi", "collect_trace"]
 
 
-async def collect_psi(state: InvestigationState) -> None:
+async def collect_psi(state: InvestigationState) -> dict:
     log("collect_psi", "start")
-    report = await fetch_psi(state['url'], state['device'])
+
+    try:
+        report = await fetch_psi(state['url'], state['device'])
+    except httpx.HTTPError as e:
+        log("collect_psi", f"failed: {type(e).__name__}")
+        return {"notes": [f"PageSpeed: failed ({type(e).__name__})"]}
+
     create_run_file(state['run_dir'], f"psi-{state['device']}.json", report)
     bundle = build_bundle(report, state['device'])
     log("collect_psi", f"done, {len(bundle.items)} items")
     return {'items': bundle.items}
 
 
-async def collect_trace(state: InvestigationState) -> None:
+async def collect_trace(state: InvestigationState) -> dict:
     log("collect_trace", 'start')
-    raw = await record_trace(state['url'], state['device'], state['run_dir'])
+    for attempt in (1, 2):
+        try:
+            # a load that hangs counts as failed instead of blocking the run
+            async with asyncio.timeout(settings.load_limit_s):
+                raw = await record_trace(state['url'], state['device'], state['run_dir'])
+            break
+        # MCP and Chrome fail in many shapes; at this boundary any of them is a failed load
+        except Exception as e:
+            error = type(e).__name__
+            log("collect_trace", f"load {attempt} failed: {error}")
+
+    else:
+        # all attempts failed, mark as failed load
+        return {"notes": [f"Chrome trace: failed twice ({error})"]}
+
     create_run_file(state['run_dir'], f"mcp-{state['device']}.json", raw)
     items = build_trace_items(raw)
     log("collect_trace", f"done, {len(items)} items")
@@ -97,12 +119,20 @@ def load_cwv(state: InvestigationState) -> dict:
 
 
 def load_psi(state: InvestigationState) -> dict:
+    path = state["run_dir"] / f"psi-{state['device']}.json"
+    # a run where PageSpeed failed has no report: replay the same gap
+    if not path.exists():
+        return {"notes": ["PageSpeed: no report in this run"]}
     report = read_file(state['run_dir'], f"psi-{state['device']}.json")
     bundle = build_bundle(report, state['device'])
     return {'items': bundle.items}
 
 
 def load_trace(state: InvestigationState) -> dict:
+    path = state["run_dir"] / f"mcp-{state['device']}.json"
+    # a run where Chrome trace failed has no report: replay the same gap
+    if not path.exists():
+        return {"notes": ["Chrome trace: no report in this run"]}
     raw = read_file(state['run_dir'], f"mcp-{state['device']}.json")
     items = build_trace_items(raw)
     return {"items": items, "html": page_html(raw["dom"])}

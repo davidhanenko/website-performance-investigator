@@ -60,6 +60,7 @@ def investigate(url: str, device: str = 'mobile', from_run: Path | None = None, 
     """Investigate why a URL is slow, if real users see a problem."""
 
     run_dir = from_run or create_run_dir(urlparse(url).hostname)
+
     graph = build_graph(replay=from_run is not None)
     state = asyncio.run(graph.ainvoke(
         {'url': url, 'device': device, 'run_dir': run_dir, "force": force}))
@@ -75,5 +76,8 @@ def investigate(url: str, device: str = 'mobile', from_run: Path | None = None, 
         typer.echo(
             "No problem for real users. Use --force to investigate anyway.")
         return
+
+    for note in state.get('notes', []):
+        typer.echo(f"Note: {note}")
 
     typer.echo(state["comparison"].model_dump_json(indent=2))

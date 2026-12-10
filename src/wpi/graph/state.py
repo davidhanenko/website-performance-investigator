@@ -15,5 +15,7 @@ class InvestigationState(TypedDict):
     cwv: CwvCheck
     # parallel collectors both write items; the reducer concatenates instead of conflicting
     items: Annotated[list[EvidenceItem], operator.add]
+    # each failed source adds a line; both collectors may write in the same step
+    notes: Annotated[list[str], operator.add]
     html: str
     comparison: Comparison

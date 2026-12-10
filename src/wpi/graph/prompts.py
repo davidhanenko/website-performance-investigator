@@ -15,11 +15,12 @@ Rules:
 
 
 def format_evidence(state: InvestigationState) -> str:
+
     cwv = state["cwv"]
     if cwv.level == "none":
         gate = "Real users: no data, judge by lab numbers only."
     else:
         gate = f"Real users ({cwv.level} level): {cwv.outcome}, failing: {', '.join(cwv.failing) or 'none'}."
     lines = [item.model_dump_json() for item in state["items"]]
-    return f"Device: {state['device']}. {gate}\n\n" + "\n".join(lines)
-
+    notes = "".join(f"\nMissing: {n}" for n in state.get("notes", []))
+    return f"Device: {state['device']}. {gate}{notes}\n\n" + "\n".join(lines)
