@@ -56,13 +56,24 @@ def evidence(url: str) -> None:
 
 
 @app.command()
-def investigate(url: str, device: str = 'mobile', from_run: Path | None = None) -> None:
-    """Investigate why a URL is slow; if slow."""
+def investigate(url: str, device: str = 'mobile', from_run: Path | None = None, force: bool = False) -> None:
+    """Investigate why a URL is slow, if real users see a problem."""
 
     run_dir = from_run or create_run_dir(urlparse(url).hostname)
     graph = build_graph(replay=from_run is not None)
     state = asyncio.run(graph.ainvoke(
-        {'url': url, 'device': device, 'run_dir': run_dir}))
+        {'url': url, 'device': device, 'run_dir': run_dir, "force": force}))
+
+    cwv = state["cwv"]
+    typer.echo(f"Real users ({cwv.level} level): {cwv.outcome}")
+
+    for item in cwv.items:
+        typer.echo(
+            f"  {item.id}: p75 {item.data['p75']} ({item.data['rating']})")
+
+    if 'comparison' not in state:
+        typer.echo(
+            "No problem for real users. Use --force to investigate anyway.")
+        return
+
     typer.echo(state["comparison"].model_dump_json(indent=2))
-    for item in state["source_items"]:
-        typer.echo(item.model_dump_json())

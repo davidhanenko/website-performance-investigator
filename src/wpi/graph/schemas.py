@@ -24,13 +24,3 @@ class Comparison(BaseModel):
     findings: list[MetricFinding] = Field(
         description="One per failing metric; empty if none fail")
 
-
-class SectionName(BaseModel):
-    id: str = Field(description="The section's evidence id, exactly as given")
-    name: str | None = Field(
-        description="2-4 plain words for what a visitor sees there; "
-                    "null if the descriptor doesn't say")
-
-
-class SectionNames(BaseModel):
-    sections: list[SectionName]

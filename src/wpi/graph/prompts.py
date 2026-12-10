@@ -1,13 +1,10 @@
-import json
-
-from wpi.evidence.models import EvidenceItem
 from wpi.graph.state import InvestigationState
 
-COMPARE_SYSTEM = """You compare performance evidence for one page: field data from real users (psi.field.*), \
-a PageSpeed lab run (psi.lab.*), and a local Chrome trace (trace.*).
+COMPARE_SYSTEM = """You compare performance evidence for one page: real-user data (crux.*; psi.field.* is the \
+same data via PageSpeed), a PageSpeed lab run (psi.lab.*), and a local Chrome trace (trace.*). Some sources may be missing.
 
-For each metric that fails (field category not FAST, or lab score below 0.9), say whether the trace explains it, \
-by which browser work, and what evidence is missing.
+For each metric that fails (real-user rating not good, or a lab value past the good limit: LCP 2.5 s, TBT 200 ms, \
+CLS 0.1), say whether the trace explains it, by which browser work, and what evidence is missing.
 
 Rules:
 - Cite evidence ids exactly as given. Never cite an id that is not in the list.
@@ -18,23 +15,11 @@ Rules:
 
 
 def format_evidence(state: InvestigationState) -> str:
+    cwv = state["cwv"]
+    if cwv.level == "none":
+        gate = "Real users: no data, judge by lab numbers only."
+    else:
+        gate = f"Real users ({cwv.level} level): {cwv.outcome}, failing: {', '.join(cwv.failing) or 'none'}."
     lines = [item.model_dump_json() for item in state["items"]]
-    return f"Device: {state['device']}. Field data level: {state['field_level']}.\n\n" + "\n".join(lines)
+    return f"Device: {state['device']}. {gate}\n\n" + "\n".join(lines)
 
-
-NAMING_SYSTEM = """You name sections of one web page for a performance report. Each line describes one \
-section: its tag, id, classes, aria-label, first heading and first text.
-
-Give each section a short plain name (2-4 words) for what a visitor sees there, such as "hero banner", \
-"main navigation", "cookie consent", "site footer".
-
-Rules:
-- Use only what the descriptor shows. If it doesn't say what the section is, return null as the name.
-- Never name a framework, plugin or vendor unless the descriptor contains its name.
-- Return every id exactly as given."""
-
-
-def format_sections(sections: list[EvidenceItem]) -> str:
-    keep = ("tag", "id", "class", "aria_label", "heading", "text")
-    return "\n".join(
-        json.dumps({"id": s.id, **{k: s.data[k] for k in keep}}) for s in sections)

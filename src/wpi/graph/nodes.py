@@ -2,16 +2,18 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+import httpx
 from langgraph.graph import END
 
-from wpi.config import settings
+from wpi.evidence.crux import fetch_cwv, judge
+from wpi.evidence.models import CwvCheck
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
-from wpi.evidence.source import build_source_items, page_html
+from wpi.evidence.source import page_html
 from wpi.evidence.trace import record_trace
 from wpi.evidence.trace_extract import build_trace_items
-from wpi.graph.prompts import COMPARE_SYSTEM, NAMING_SYSTEM, format_evidence, format_sections
-from wpi.graph.schemas import Comparison, SectionNames
+from wpi.graph.prompts import COMPARE_SYSTEM, format_evidence
+from wpi.graph.schemas import Comparison
 from wpi.graph.state import InvestigationState
 from wpi.llm import get_model
 from wpi.runs import create_run_file
@@ -21,13 +23,39 @@ def log(node: str, event: str) -> None:
     print(f"{datetime.now():%H:%M:%S} {node:<14} {event}")
 
 
+async def check_cwv(state: InvestigationState) -> dict:
+    log("check_cwv", "start")
+    record = None
+    try:
+        level, record = await fetch_cwv(state["url"], state["device"])
+        check = judge(level, record)
+    except httpx.HTTPError as e:
+        # an API error counts as no data: the run goes on with lab numbers
+        check = CwvCheck(level="none", outcome="unknown", error=repr(e))
+    if record:
+        create_run_file(state["run_dir"],
+                        f"crux-{state['device']}.json", record)
+    create_run_file(state["run_dir"],
+                    f"cwv-{state['device']}.json", check.model_dump())
+    log("check_cwv",
+        f"{check.outcome} ({check.level}), failing: {check.failing}")
+    return {"cwv": check, "items": check.items}
+
+
+def route_gate(state: InvestigationState) -> str | list[str]:
+    if state["cwv"].outcome == "pass" and not state["force"]:
+        return END
+    # a list of names fans out: both collectors start in the same step
+    return ["collect_psi", "collect_trace"]
+
+
 async def collect_psi(state: InvestigationState) -> None:
     log("collect_psi", "start")
     report = await fetch_psi(state['url'], state['device'])
     create_run_file(state['run_dir'], f"psi-{state['device']}.json", report)
     bundle = build_bundle(report, state['device'])
     log("collect_psi", f"done, {len(bundle.items)} items")
-    return {'field_level': bundle.field_level, 'items': bundle.items}
+    return {'items': bundle.items}
 
 
 async def collect_trace(state: InvestigationState) -> None:
@@ -53,56 +81,25 @@ async def compare(state: InvestigationState) -> dict:
     return {"comparison": result}
 
 
-def map_source(state: InvestigationState, items: list, scope: str) -> dict:
-    source_items = build_source_items(state["html"], state["url"], items)
-    log(f"map_{scope}", f"done, {len(source_items)} items")
-    return {"source_items": source_items, "source_scope": scope}
-
-
-def map_cited(state: InvestigationState) -> dict:
-    cited = {i for f in state["comparison"].findings for i in f.evidence_ids}
-    return map_source(state, [item for item in state["items"] if item.id in cited], "cited")
-
-
-def map_all(state: InvestigationState) -> dict:
-    return map_source(state, state["items"], "all")
-
-
-async def name_sections(state: InvestigationState) -> dict:
-    sections = [item for item in state["source_items"] if item.kind == "section"]
-    if not sections:
-        return {}
-    model = get_model(settings.naming_model, settings.naming_effort)
-    model = model.with_structured_output(SectionNames, method="json_schema")
-    result = await model.ainvoke([("system", NAMING_SYSTEM), ("human", format_sections(sections))])
-    # names only for ids we sent; anything else the model returns is dropped
-    names = {s.id: s.name for s in result.sections}
-    named = [
-        item.model_copy(update={"data": {**item.data, "name": names.get(item.id)}})
-        if item.kind == "section" else item
-        for item in state["source_items"]
-    ]
-    named_count = sum(bool(names.get(s.id)) for s in sections)
-    log("name_sections", f"done, {named_count}/{len(sections)} named")
-    return {"source_items": named}
-
-
-def route_source(state: InvestigationState) -> str:
-    named = any(item.data.get("name") for item in state["source_items"] if item.kind == "section")
-    # one wider pass at most: cited items first, then everything
-    return END if named or state["source_scope"] == "all" else "map_all"
-
-
 # temporary for dev mode
 
 def read_file(run_dir: Path, filename: str) -> dict:
     return json.loads((run_dir / filename).read_text())
 
 
+def load_cwv(state: InvestigationState) -> dict:
+    path = state["run_dir"] / f"cwv-{state['device']}.json"
+    # runs recorded before the real-user check have no cwv file: no data
+    if not path.exists():
+        return {"cwv": CwvCheck(level="none", outcome="unknown")}
+    check = CwvCheck.model_validate_json(path.read_text())
+    return {"cwv": check, "items": check.items}
+
+
 def load_psi(state: InvestigationState) -> dict:
     report = read_file(state['run_dir'], f"psi-{state['device']}.json")
     bundle = build_bundle(report, state['device'])
-    return {'field_level': bundle.field_level, 'items': bundle.items}
+    return {'items': bundle.items}
 
 
 def load_trace(state: InvestigationState) -> dict:
