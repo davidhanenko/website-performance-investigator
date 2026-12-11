@@ -56,7 +56,9 @@ def evidence(url: str) -> None:
 
 
 @app.command()
-def investigate(url: str, device: str = 'mobile', from_run: Path | None = None, force: bool = False) -> None:
+def investigate(
+    url: str, device: str = 'mobile', from_run: Path | None = None, force: bool = False
+) -> None:
     """Investigate why a URL is slow, if real users see a problem."""
 
     run_dir = from_run or create_run_dir(urlparse(url).hostname)

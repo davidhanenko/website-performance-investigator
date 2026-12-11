@@ -55,7 +55,8 @@ def describe(section: Tag) -> dict:
 
 def loading(tag: Tag) -> str:
     if tag.name == "link":
-        return "blocking" if tag.get("media", "all") in ("all", "screen") else f"media {tag['media']}"
+        media = tag.get("media", "all")
+        return "blocking" if media in ("all", "screen") else f"media {media}"
     for attr in ("async", "defer"):
         if tag.has_attr(attr):
             return attr
@@ -85,7 +86,9 @@ class SourceMap:
         element = self.soup.select_one(selector)
         section = element and nearest_section(element)
         if section is None:
-            reason = "selector not found in our page" if element is None else "no landmark around it"
+            reason = (
+                "selector not found in our page" if element is None else "no landmark around it"
+            )
             self.unmapped.append({"selector": selector, "evidence_ids": [
                                  evidence_id], "reason": reason})
             return
