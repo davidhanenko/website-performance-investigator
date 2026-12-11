@@ -1,0 +1,59 @@
+from wpi.evidence.models import EvidenceItem
+from wpi.evidence.suspects import suspect_groups
+from wpi.evidence.trace_tasks import lcp_time
+
+PAGE = "https://shop.example/"
+SCRIPTS = EvidenceItem(id="trace.scripts", source="trace", kind="script", data={
+    "page": PAGE,
+    "scripts_ms": {"no script": 300, PAGE: 80, "https://cdn.ads.test/a.js": 200,
+                   "https://px.ads.test/b.js": 50, "https://shop.example/app.js": 120},
+    "before_lcp_ms": {"https://shop.example/app.js": 120},
+})
+BLOCKING = EvidenceItem(id="psi.lab.render-blocking", source="psi", kind="resources", data={
+    "files": [{"url": "https://shop.example/main.css", "totalBytes": 9000}]})
+ITEMS = [SCRIPTS, BLOCKING]
+
+
+def ids(groups):
+    return [g.id for g in groups]
+
+
+def test_main_thread_groups_by_domain_with_one_pattern_per_host():
+    groups, _ = suspect_groups(ITEMS, {"tbt"}, PAGE)
+    assert ids(groups) == ["suspect.ads.test", "suspect.shop.example"]
+    ads = groups[0].data
+    assert ads["trace_ms"] == 250
+    assert ads["patterns"] == ["*://cdn.ads.test:*/*", "*://px.ads.test:*/*"]
+
+
+def test_page_and_unattributed_time_are_not_suspects():
+    groups, _ = suspect_groups(ITEMS, {"tbt"}, PAGE)
+    urls = {f["url"] for g in groups for f in g.data["files"]}
+    assert PAGE not in urls and "no script" not in urls
+
+
+def test_lcp_only_run_keeps_lcp_files_and_drops_tbt_only_scripts():
+    groups, _ = suspect_groups(ITEMS, {"lcp"}, PAGE)
+    assert ids(groups) == ["suspect.shop.example"]
+    files = {f["url"]: f["roles"] for f in groups[0].data["files"]}
+    assert files == {"https://shop.example/main.css": ["render_blocking"],
+                     "https://shop.example/app.js": ["script"]}
+
+
+def test_metrics_without_suspects_leave_a_note():
+    groups, notes = suspect_groups(ITEMS, {"cls", "si"}, PAGE)
+    assert groups == []
+    assert len(notes) == 2
+
+
+def lcp_event(name, ts_ms, size=100):
+    return {"name": name, "ts": ts_ms * 1000, "args": {"frame": "F", "data": {"size": size}}}
+
+
+def test_lcp_time_takes_the_last_event_and_an_invalidate_cancels_it():
+    candidate = "largestContentfulPaint::Candidate"
+    invalidate = "largestContentfulPaint::Invalidate"
+    events = {candidate: [lcp_event(candidate, 500), lcp_event(candidate, 900)], invalidate: []}
+    assert lcp_time(events, "F", 0) == 900_000
+    events[invalidate] = [lcp_event(invalidate, 1000)]
+    assert lcp_time(events, "F", 0) is None

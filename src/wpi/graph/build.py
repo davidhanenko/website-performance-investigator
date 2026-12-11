@@ -1,6 +1,7 @@
 from langgraph.graph import END, START, StateGraph
 
 from wpi.graph.nodes import (
+    build_suspects,
     check_cwv,
     collect_psi,
     collect_trace,
@@ -20,6 +21,7 @@ def build_graph(replay: bool):
     graph.add_node('collect_psi', load_psi if replay else collect_psi)
     graph.add_node('collect_trace', load_trace if replay else collect_trace)
     graph.add_node('compare', compare)
+    graph.add_node('build_suspects', build_suspects)
 
     graph.add_edge(START, 'check_cwv')
  # the gate: END when real users have no problem, otherwise both collectors in parallel
@@ -27,6 +29,7 @@ def build_graph(replay: bool):
                                 "collect_psi", "collect_trace", END])
     # a list of start nodes: wait for both
     graph.add_edge(["collect_psi", "collect_trace"], "compare")
-    graph.add_edge("compare", END)
+    graph.add_edge("compare", "build_suspects")
+    graph.add_edge("build_suspects", END)
 
     return graph.compile()

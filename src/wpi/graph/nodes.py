@@ -12,6 +12,7 @@ from wpi.evidence.models import CwvCheck, Device, EvidenceItem
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.source import page_html
+from wpi.evidence.suspects import suspect_groups
 from wpi.evidence.trace import record_trace, trace_path
 from wpi.evidence.trace_extract import build_trace_items
 from wpi.evidence.trace_metrics import read_trace, tbt_items
@@ -130,6 +131,24 @@ async def compare(state: InvestigationState) -> dict:
             f"compare cited unknown evidence ids: {sorted(unknown)}")
     log("compare", f"done, {len(result.findings)} findings")
     return {"comparison": result}
+
+
+def build_suspects(state: InvestigationState) -> dict:
+    log("build_suspects", "start")
+    cwv = state["cwv"]
+    # real-user failures decide; with no real-user data, or --force past a pass, compare's do
+    if cwv.outcome == "fail":
+        metrics = set(cwv.failing)
+    else:
+        metrics = {f.metric for f in state["comparison"].findings}
+    suspects, notes = suspect_groups(state["items"], metrics, state["url"])
+    create_run_file(state["run_dir"], f"suspects-{state['device']}.json", {
+        "metrics": sorted(metrics),
+        "groups": [s.model_dump() for s in suspects],
+        "notes": notes,
+    })
+    log("build_suspects", f"done, {len(suspects)} groups for {sorted(metrics)}")
+    return {"items": suspects, "notes": notes}
 
 
 # temporary for dev mode

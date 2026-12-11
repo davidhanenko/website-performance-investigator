@@ -7,6 +7,8 @@ MAX_TASKS = 10
 MAX_SCRIPTS = 10
 SCRIPTS_PER_TASK = 3
 NO_SCRIPT = "no script"
+LCP_CANDIDATE = "largestContentfulPaint::Candidate"
+LCP_INVALIDATE = "largestContentfulPaint::Invalidate"
 
 # Lighthouse's task groups: what kind of browser work an event is
 GROUPS = {
@@ -106,12 +108,26 @@ def time_origin(events: dict, frame: str) -> tuple[float, str] | None:
     return max(starts) if starts else None
 
 
+# Lighthouse's pick: the main frame's last LCP event after the time origin decides.
+def lcp_time(events: dict, frame: str, origin_ts: float) -> float | None:
+    marks = [e for name in (LCP_CANDIDATE, LCP_INVALIDATE) for e in events[name]
+             if e["args"].get("frame") == frame and e["ts"] > origin_ts]
+    if not marks:
+        return None
+    last = max(marks, key=lambda e: e["ts"])
+    # an Invalidate, or a candidate without a size, means the page has no LCP
+    if last["name"] != LCP_CANDIDATE or not last["args"].get("data", {}).get("size"):
+        return None
+    return last["ts"]
+
+
 # Extract long task items for a given frame and set of threads.
 def long_task_items(events: dict, frame: str, threads: set) -> list[EvidenceItem]:
     origin = time_origin(events, frame)
     if origin is None:
         return []
     origin_ts, page_url = origin
+    lcp_ts = lcp_time(events, frame, origin_ts)
     installers = timer_installers(events)
     work = sorted(
         (e for name in GROUPS for e in events[name] if (
@@ -119,7 +135,7 @@ def long_task_items(events: dict, frame: str, threads: set) -> list[EvidenceItem
         key=lambda e: (e["ts"], -e["dur"]),
     )
     starts = [e["ts"] for e in work]
-    tasks, totals = [], defaultdict(float)
+    tasks, totals, before_lcp = [], defaultdict(float), defaultdict(float)
     for task in events["RunTask"]:
         if (task["pid"], task["tid"]) not in threads:
             continue
@@ -131,6 +147,9 @@ def long_task_items(events: dict, frame: str, threads: set) -> list[EvidenceItem
         by_script, by_work = task_work(task, children, installers)
         for url, ms in by_script.items():
             totals[url] += ms
+            # every long task counts here, not only the ones shown in long_tasks
+            if lcp_ts is not None and task["ts"] < lcp_ts:
+                before_lcp[url] += ms
         tasks.append({
             "start_ms": round((task["ts"] - origin_ts) / 1000),
             "duration_ms": round(task["dur"] / 1000),
@@ -152,6 +171,8 @@ def long_task_items(events: dict, frame: str, threads: set) -> list[EvidenceItem
         "page": page_url,
         "scripts_ms": shown,
         "other_scripts_ms": round(sum(totals.values()) - sum(shown.values())),
+        "lcp_ms": None if lcp_ts is None else round((lcp_ts - origin_ts) / 1000),
+        "before_lcp_ms": top(before_lcp, MAX_SCRIPTS),
     }
     return [
         EvidenceItem(id="trace.long_tasks", source="trace",

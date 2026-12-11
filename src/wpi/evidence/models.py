@@ -7,9 +7,9 @@ Device = Literal["mobile", "desktop"]
 
 class EvidenceItem(BaseModel):
     id: str
-    source: Literal["crux", "psi", "trace", "source"]
+    source: Literal["crux", "psi", "trace", "source", "suspects"]
     kind: Literal["metric", "element", "breakdown", "resources",
-                  "chain", "context", "insight", "section", "file", "unmapped", "script"]
+                  "chain", "context", "insight", "section", "file", "unmapped", "script", "suspect"]
     data: dict
 
 

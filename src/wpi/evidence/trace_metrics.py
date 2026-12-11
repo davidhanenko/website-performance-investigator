@@ -17,6 +17,7 @@ NEEDED = {
     "thread_name", "firstContentfulPaint", "domContentLoadedEventEnd", "RunTask",
     "ResourceSendRequest", "ResourceReceiveResponse", "ResourceFinish",
     "TimerInstall", "navigationStart",
+    "largestContentfulPaint::Candidate", "largestContentfulPaint::Invalidate",
 }
 
 
@@ -123,6 +124,8 @@ def find_tti(fcp, dcl, tasks, spans, trace_end) -> float | None:
     return None
 
 # Calculate the total blocking time in milliseconds for tasks within a given time window.
+
+
 def blocking_ms(tasks: list[tuple[float, float]], start: float, end: float) -> int:
     total = 0
     for task_start, task_end in tasks:
