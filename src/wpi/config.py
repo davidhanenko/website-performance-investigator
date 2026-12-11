@@ -9,7 +9,14 @@ class Settings(BaseSettings):
 
     effort: str = "medium"
     model: str = "anthropic:claude-sonnet-5-5"
+    naming_model: str = "anthropic:claude-haiku-5-5"
+    naming_effort: str = "low"
     psi_api_key: str | None = None
+
+    # longest one Chrome load may take before it counts as failed
+    load_limit_s: int = 180
+    # longest navigate_page waits for the page to load (the tool's own default)
+    nav_timeout_s: int = 100
 
 
 settings = Settings()

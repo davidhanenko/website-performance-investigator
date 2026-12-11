@@ -7,8 +7,9 @@ Device = Literal["mobile", "desktop"]
 
 class EvidenceItem(BaseModel):
     id: str
-    source: Literal["psi", "trace"]
-    kind: Literal["metric", "element", "breakdown", "resources", "chain", "context", "insight"]
+    source: Literal["crux", "psi", "trace", "source", "suspects"]
+    kind: Literal["metric", "element", "breakdown", "resources",
+                  "chain", "context", "insight", "section", "file", "unmapped", "script", "suspect"]
     data: dict
 
 
@@ -17,3 +18,11 @@ class Bundle(BaseModel):
     device: Device
     field_level: Literal["url", "origin", "none"]
     items: list[EvidenceItem]
+
+
+class CwvCheck(BaseModel):
+    level: Literal["url", "origin", "none"]
+    outcome: Literal["pass", "fail", "unknown"]
+    failing: list[str] = []
+    items: list[EvidenceItem] = []
+    error: str | None = None

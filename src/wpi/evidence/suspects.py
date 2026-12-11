@@ -1,0 +1,78 @@
+from collections import defaultdict
+from urllib.parse import urlsplit
+
+from wpi.evidence.models import EvidenceItem
+from wpi.evidence.trace_extract import site
+
+MAIN_THREAD = {"inp", "tbt"}
+NO_RULE = {"fcp", "ttfb", "si"}
+
+
+def add(files: dict, url: str, role: str, metric: str, item: EvidenceItem, **facts) -> None:
+    # one row per file: the same script can be behind LCP and TBT
+    row = files.setdefault(url, {"url": url, "roles": [], "metrics": [], "evidence_ids": []})
+    for key, value in (("roles", role), ("metrics", metric), ("evidence_ids", item.id)):
+        if value not in row[key]:
+            row[key].append(value)
+    row.update(facts)
+
+
+def suspect_files(by_id: dict[str, EvidenceItem], metrics: set[str]) -> dict[str, dict]:
+    files = {}
+    scripts = by_id.get("trace.scripts")
+    if "lcp" in metrics:
+        lcp = by_id.get("trace.insight.lcp_breakdown")
+        if lcp and lcp.data.get("url"):
+            # the LCP resource is the symptom: the work that delays it is the suspect
+            add(files, lcp.data["url"], "lcp_resource", "lcp", lcp)
+        blocking = by_id.get("psi.lab.render-blocking")
+        for f in blocking.data["files"] if blocking else []:
+            add(files, f["url"], "render_blocking", "lcp", blocking,
+                psi_bytes=f.get("totalBytes"))
+        for url, ms in scripts.data["before_lcp_ms"].items() if scripts else []:
+            add(files, url, "script", "lcp", scripts, trace_ms_before_lcp=ms)
+    if metrics & MAIN_THREAD and scripts:
+        for url, ms in scripts.data["scripts_ms"].items():
+            add(files, url, "script", "tbt", scripts, trace_ms=ms)
+    return files
+
+
+def group_item(domain: str, files: list[dict], page_site: str) -> EvidenceItem:
+    hosts = sorted({urlsplit(f["url"]).hostname for f in files})
+    data = {
+        "domain": domain,
+        "party": "first" if domain == page_site else "third",
+        "metrics": sorted({m for f in files for m in f["metrics"]}),
+        # mock_network matches one URL pattern per mock: a group needs one per host
+        "patterns": [f"*://{host}:*/*" for host in hosts],
+        "trace_ms": sum(f.get("trace_ms", 0) for f in files),
+        "trace_ms_before_lcp": sum(f.get("trace_ms_before_lcp", 0) for f in files),
+        "files": files,
+        "evidence_ids": sorted({i for f in files for i in f["evidence_ids"]}),
+    }
+    return EvidenceItem(id=f"suspect.{domain}", source="suspects", kind="suspect", data=data)
+
+
+def suspect_notes(metrics: set[str]) -> list[str]:
+    notes = [f"Suspects: no rule for {m.upper()}" for m in sorted(metrics & NO_RULE)]
+    if "cls" in metrics:
+        notes.append("Suspects: none for CLS, the evidence has no layout-shift culprits")
+    if "inp" in metrics:
+        notes.append("Suspects: INP has no lab measure; main-thread (TBT) suspects stand in")
+    return notes
+
+
+def suspect_groups(items: list[EvidenceItem], metrics: set[str],
+                   url: str) -> tuple[list[EvidenceItem], list[str]]:
+    by_id = {item.id: item for item in items}
+    scripts = by_id.get("trace.scripts")
+    # the page after redirects, as the trace saw it
+    page_url = scripts.data["page"] if scripts else url
+    groups = defaultdict(list)
+    for f in suspect_files(by_id, metrics).values():
+        # only http(s) files other than the page can be blocked in a test
+        if f["url"].startswith("http") and f["url"] != page_url:
+            groups[site(f["url"])].append(f)
+    suspects = [group_item(domain, files, site(page_url)) for domain, files in groups.items()]
+    suspects.sort(key=lambda s: (s.data["trace_ms"], s.data["trace_ms_before_lcp"]), reverse=True)
+    return suspects, suspect_notes(metrics)

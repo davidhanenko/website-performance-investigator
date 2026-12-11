@@ -8,8 +8,8 @@ from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.trace import record_trace
 from wpi.evidence.trace_extract import build_trace_items
-from wpi.runs import create_run_dir, create_run_file
 from wpi.graph.build import build_graph
+from wpi.runs import create_run_dir, create_run_file
 
 app = typer.Typer()
 
@@ -56,11 +56,30 @@ def evidence(url: str) -> None:
 
 
 @app.command()
-def investigate(url: str, device: str = 'mobile', from_run: Path | None = None) -> None:
-    """Investigate why a URL is slow; if slow."""
+def investigate(
+    url: str, device: str = 'mobile', from_run: Path | None = None, force: bool = False
+) -> None:
+    """Investigate why a URL is slow, if real users see a problem."""
 
     run_dir = from_run or create_run_dir(urlparse(url).hostname)
+
     graph = build_graph(replay=from_run is not None)
     state = asyncio.run(graph.ainvoke(
-        {'url': url, 'device': device, 'run_dir': run_dir}))
+        {'url': url, 'device': device, 'run_dir': run_dir, "force": force}))
+
+    cwv = state["cwv"]
+    typer.echo(f"Real users ({cwv.level} level): {cwv.outcome}")
+
+    for item in cwv.items:
+        typer.echo(
+            f"  {item.id}: p75 {item.data['p75']} ({item.data['rating']})")
+
+    if 'comparison' not in state:
+        typer.echo(
+            "No problem for real users. Use --force to investigate anyway.")
+        return
+
+    for note in state.get('notes', []):
+        typer.echo(f"Note: {note}")
+
     typer.echo(state["comparison"].model_dump_json(indent=2))

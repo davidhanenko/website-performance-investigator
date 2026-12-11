@@ -1,4 +1,5 @@
 from typing import Literal
+
 from pydantic import BaseModel, Field
 
 Metric = Literal["lcp", "inp", "cls", "fcp", "ttfb", "tbt", "si"]
@@ -22,3 +23,4 @@ class MetricFinding(BaseModel):
 class Comparison(BaseModel):
     findings: list[MetricFinding] = Field(
         description="One per failing metric; empty if none fail")
+
