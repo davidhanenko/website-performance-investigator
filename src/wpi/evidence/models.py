@@ -9,7 +9,7 @@ class EvidenceItem(BaseModel):
     id: str
     source: Literal["crux", "psi", "trace", "source"]
     kind: Literal["metric", "element", "breakdown", "resources",
-                  "chain", "context", "insight", "section", "file", "unmapped"]
+                  "chain", "context", "insight", "section", "file", "unmapped", "script"]
     data: dict
 
 

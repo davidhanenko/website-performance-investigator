@@ -1,12 +1,13 @@
 # src/wpi/evidence/trace_metrics.py
 import gzip
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 import ijson
 
-from wpi.evidence.models import Device, EvidenceItem
-from wpi.evidence.trace import trace_path
+from wpi.evidence.models import EvidenceItem
+from wpi.evidence.trace_tasks import GROUPS
 
 LONG_TASK_US = 50_000
 QUIET_US = 5_000_000
@@ -15,6 +16,7 @@ NEEDED = {
     "TracingStartedInBrowser", "FrameCommittedInBrowser", "ProcessReadyInBrowser",
     "thread_name", "firstContentfulPaint", "domContentLoadedEventEnd", "RunTask",
     "ResourceSendRequest", "ResourceReceiveResponse", "ResourceFinish",
+    "TimerInstall", "navigationStart",
 }
 
 
@@ -34,7 +36,8 @@ def read_events(trace_file: Path) -> tuple[dict[str, list[dict]], float]:
             name = e.get("name")
             if name == "RunTask" and e.get("dur", 0) < LONG_TASK_US:
                 continue
-            if name in NEEDED:
+            # work events nest inside tasks only as complete (X) events
+            if name in GROUPS and e.get("ph") == "X" or name in NEEDED:
                 events[name].append(e)
     return events, trace_end
 
@@ -130,11 +133,24 @@ def blocking_ms(tasks: list[tuple[float, float]], start: float, end: float) -> i
     return round(total / 1000)
 
 
-def read_tbt(trace_file: Path) -> dict | None:
+@dataclass
+class Trace:
+    events: dict[str, list[dict]]
+    end: float
+    frame: str
+    threads: set[tuple[int, int]]
+
+
+def read_trace(trace_file: Path) -> Trace | None:
     events, trace_end = read_events(trace_file)
     if not events["TracingStartedInBrowser"]:
         return None
     frame, threads = main_frame(events)
+    return Trace(events, trace_end, frame, threads)
+
+
+def read_tbt(trace: Trace) -> dict | None:
+    events, frame, threads = trace.events, trace.frame, trace.threads
     fcps = mark_times(events, "firstContentfulPaint", frame)
     dcls = mark_times(events, "domContentLoadedEventEnd", frame)
     if not fcps or not dcls:
@@ -142,15 +158,14 @@ def read_tbt(trace_file: Path) -> dict | None:
     fcp, dcl = min(fcps), max(dcls)
     tasks = sorted((e["ts"], e["ts"] + e["dur"]) for e in events["RunTask"]
                    if (e["pid"], e["tid"]) in threads)
-    tti = find_tti(fcp, dcl, tasks, requests(events), trace_end)
-    end = tti if tti is not None else trace_end
+    tti = find_tti(fcp, dcl, tasks, requests(events), trace.end)
+    end = tti if tti is not None else trace.end
     return {"value_ms": blocking_ms(tasks, fcp, end),
             "end": "tti" if tti is not None else "trace_end"}
 
 
-def tbt_items(run_dir: Path, device: Device) -> list[EvidenceItem]:
-    path = trace_path(run_dir, device)
-    tbt = read_tbt(path) if path.exists() else None
+def tbt_items(trace: Trace) -> list[EvidenceItem]:
+    tbt = read_tbt(trace)
     if tbt is None:
         return []
     return [EvidenceItem(id="trace.metric.tbt", source="trace", kind="metric", data=tbt)]

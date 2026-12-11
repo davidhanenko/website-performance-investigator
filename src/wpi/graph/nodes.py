@@ -12,9 +12,10 @@ from wpi.evidence.models import CwvCheck, Device, EvidenceItem
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.source import page_html
-from wpi.evidence.trace import record_trace
+from wpi.evidence.trace import record_trace, trace_path
 from wpi.evidence.trace_extract import build_trace_items
-from wpi.evidence.trace_metrics import tbt_items
+from wpi.evidence.trace_metrics import read_trace, tbt_items
+from wpi.evidence.trace_tasks import long_task_items
 from wpi.graph.prompts import COMPARE_SYSTEM, format_evidence
 from wpi.graph.schemas import Comparison
 from wpi.graph.state import InvestigationState
@@ -67,12 +68,27 @@ async def collect_psi(state: InvestigationState) -> dict:
     return {'items': bundle.items}
 
 
-def tbt_evidence(run_dir: Path, device: Device) -> tuple[list[EvidenceItem], list[str]]:
+def trace_evidence(run_dir: Path, device: Device) -> tuple[list[EvidenceItem], list[str]]:
+    path = trace_path(run_dir, device)
+    if not path.exists():
+        return [], []
+    # a trace we can't parse loses its trace items only, not the rest of the run
     try:
-        return tbt_items(run_dir, device), []
-    # a trace we can't parse loses TBT only, not the rest of the run
+        trace = read_trace(path)
     except Exception as e:
-        return [], [f"Chrome trace: TBT not read ({type(e).__name__})"]
+        return [], [f"Chrome trace: not read ({type(e).__name__})"]
+    if trace is None:
+        return [], ["Chrome trace: no main frame"]
+    items, notes = [], []
+    readers = {"TBT": lambda: tbt_items(trace),
+               "long tasks": lambda: long_task_items(trace.events, trace.frame, trace.threads)}
+    # one reader failing keeps the other's items
+    for name, reader in readers.items():
+        try:
+            items += reader()
+        except Exception as e:
+            notes.append(f"Chrome trace: {name} not read ({type(e).__name__})")
+    return items, notes
 
 
 async def collect_trace(state: InvestigationState) -> dict:
@@ -95,8 +111,8 @@ async def collect_trace(state: InvestigationState) -> dict:
     create_run_file(state['run_dir'], f"mcp-{state['device']}.json", raw)
 
     # reading a big trace blocks: a thread keeps collect_psi running meanwhile
-    tbt, notes = await asyncio.to_thread(tbt_evidence, state['run_dir'], state['device'])
-    items = build_trace_items(raw) + tbt
+    trace_items, notes = await asyncio.to_thread(trace_evidence, state['run_dir'], state['device'])
+    items = build_trace_items(raw) + trace_items
 
     log("collect_trace", f"done, {len(items)} items")
     return {"items": items, "notes": notes, "html": page_html(raw["dom"])}
@@ -147,6 +163,6 @@ def load_trace(state: InvestigationState) -> dict:
     if not path.exists():
         return {"notes": ["Chrome trace: no report in this run"]}
     raw = read_file(state['run_dir'], f"mcp-{state['device']}.json")
-    tbt, notes = tbt_evidence(state["run_dir"], state["device"])
-    items = build_trace_items(raw) + tbt
+    trace_items, notes = trace_evidence(state["run_dir"], state["device"])
+    items = build_trace_items(raw) + trace_items
     return {"items": items, "notes": notes, "html": page_html(raw["dom"])}

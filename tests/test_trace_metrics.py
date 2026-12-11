@@ -1,7 +1,7 @@
 import gzip
 import json
 
-from wpi.evidence.trace_metrics import read_tbt
+from wpi.evidence.trace_metrics import read_tbt, read_trace
 
 MAIN = (1, 10)
 
@@ -40,11 +40,11 @@ OTHER_THREAD = task(1200, 300, thread=(2, 20))
 
 def test_tbt_until_tti(tmp_path):
     tasks = [BEFORE_FCP, COUNTED, SHORT, OTHER_THREAD, task(7500, 200)]
-    assert read_tbt(write_trace(tmp_path, tasks, end_ms=7700)) == {
+    assert read_tbt(read_trace(write_trace(tmp_path, tasks, end_ms=7700))) == {
         "value_ms": 70, "end": "tti"}
 
 
 def test_tbt_to_trace_end_without_quiet_window(tmp_path):
     tasks = [BEFORE_FCP, COUNTED, SHORT, OTHER_THREAD, task(1400, 200)]
-    assert read_tbt(write_trace(tmp_path, tasks, end_ms=1700)) == {
+    assert read_tbt(read_trace(write_trace(tmp_path, tasks, end_ms=1700))) == {
         "value_ms": 220, "end": "trace_end"}
