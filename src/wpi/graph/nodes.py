@@ -8,6 +8,14 @@ from langgraph.graph import END
 
 from wpi.config import settings
 from wpi.evidence.crux import fetch_cwv, judge
+from wpi.evidence.loads import (
+    NO_OP,
+    Baseline,
+    baseline_items,
+    baseline_notes,
+    load_pages,
+    summarize,
+)
 from wpi.evidence.models import CwvCheck, Device, EvidenceItem
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
@@ -21,7 +29,7 @@ from wpi.graph.prompts import COMPARE_SYSTEM, format_evidence
 from wpi.graph.schemas import Comparison
 from wpi.graph.state import InvestigationState
 from wpi.llm import get_model
-from wpi.runs import create_run_file
+from wpi.runs import create_run_file, save_json
 
 
 def log(node: str, event: str) -> None:
@@ -132,6 +140,8 @@ async def compare(state: InvestigationState) -> dict:
     log("compare", f"done, {len(result.findings)} findings")
     return {"comparison": result}
 
+# Build suspect groups based on failing metrics and evidence items
+
 
 def build_suspects(state: InvestigationState) -> dict:
     log("build_suspects", "start")
@@ -147,11 +157,30 @@ def build_suspects(state: InvestigationState) -> dict:
         "groups": [s.model_dump() for s in suspects],
         "notes": notes,
     })
-    log("build_suspects", f"done, {len(suspects)} groups for {sorted(metrics)}")
+    log("build_suspects",
+        f"done, {len(suspects)} groups for {sorted(metrics)}")
     return {"items": suspects, "notes": notes}
 
+# Build the baseline for the investigation based on load metrics and screenshots
 
+
+async def baseline(state: InvestigationState) -> dict:
+    log("baseline", "start")
+    device = state["device"]
+    loads, shot = await load_pages(state["url"], device, [NO_OP], settings.baseline_loads,
+                                   state["run_dir"] / "loads", f"baseline-{device}")
+    result = summarize(loads, shot)
+    save_json(state["run_dir"], f"baseline-{device}.json", result)
+    notes = baseline_notes(result)
+    log("baseline",
+        f"done, {sorted(result.metrics)}, {notes or 'no failed loads'}")
+    return {"items": baseline_items(result), "notes": notes}
+
+
+# ====================================
 # temporary for dev mode
+# ====================================
+
 
 def read_file(run_dir: Path, filename: str) -> dict:
     return json.loads((run_dir / filename).read_text())
@@ -185,3 +214,12 @@ def load_trace(state: InvestigationState) -> dict:
     trace_items, notes = trace_evidence(state["run_dir"], state["device"])
     items = build_trace_items(raw) + trace_items
     return {"items": items, "notes": notes, "html": page_html(raw["dom"])}
+
+
+def load_baseline(state: InvestigationState) -> dict:
+    path = state["run_dir"] / f"baseline-{state['device']}.json"
+    # a run recorded before the baseline existed: replay the gap instead of loading live
+    if not path.exists():
+        return {"notes": ["Baseline: none in this run"]}
+    result = Baseline.model_validate_json(path.read_text())
+    return {"items": baseline_items(result), "notes": baseline_notes(result)}

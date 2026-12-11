@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     load_limit_s: int = 180
     # longest navigate_page waits for the page to load (the tool's own default)
     nav_timeout_s: int = 100
+    baseline_loads: int = 3 # 3 for testing , 5 for production
 
 
 settings = Settings()
