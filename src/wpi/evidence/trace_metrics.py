@@ -25,7 +25,11 @@ def read_events(trace_file: Path) -> tuple[dict[str, list[dict]], float]:
     trace_end = 0
     with gzip.open(trace_file, "rb") as f:
         # stream the events: a heavy page's trace is hundreds of MB unpacked
-        for e in ijson.items(f, "traceEvents.item", use_float=True):
+        for e in ijson.items(f, "traceEvents.item"):
+            # use_float overflows on Chrome's 2^64-1 metadata ints; convert only the times we use
+            for key in ("ts", "dur"):
+                if key in e:
+                    e[key] = float(e[key])
             trace_end = max(trace_end, e.get("ts", 0) + e.get("dur", 0))
             name = e.get("name")
             if name == "RunTask" and e.get("dur", 0) < LONG_TASK_US:

@@ -8,7 +8,7 @@ from langgraph.graph import END
 
 from wpi.config import settings
 from wpi.evidence.crux import fetch_cwv, judge
-from wpi.evidence.models import CwvCheck
+from wpi.evidence.models import CwvCheck, Device, EvidenceItem
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.source import page_html
@@ -67,6 +67,14 @@ async def collect_psi(state: InvestigationState) -> dict:
     return {'items': bundle.items}
 
 
+def tbt_evidence(run_dir: Path, device: Device) -> tuple[list[EvidenceItem], list[str]]:
+    try:
+        return tbt_items(run_dir, device), []
+    # a trace we can't parse loses TBT only, not the rest of the run
+    except Exception as e:
+        return [], [f"Chrome trace: TBT not read ({type(e).__name__})"]
+
+
 async def collect_trace(state: InvestigationState) -> dict:
     log("collect_trace", 'start')
     for attempt in (1, 2):
@@ -86,12 +94,12 @@ async def collect_trace(state: InvestigationState) -> dict:
 
     create_run_file(state['run_dir'], f"mcp-{state['device']}.json", raw)
 
-    items = build_trace_items(raw)
     # reading a big trace blocks: a thread keeps collect_psi running meanwhile
-    items += await asyncio.to_thread(tbt_items, state['run_dir'], state['device'])
+    tbt, notes = await asyncio.to_thread(tbt_evidence, state['run_dir'], state['device'])
+    items = build_trace_items(raw) + tbt
 
     log("collect_trace", f"done, {len(items)} items")
-    return {"items": items, "html": page_html(raw["dom"])}
+    return {"items": items, "notes": notes, "html": page_html(raw["dom"])}
 
 
 async def compare(state: InvestigationState) -> dict:
@@ -139,7 +147,6 @@ def load_trace(state: InvestigationState) -> dict:
     if not path.exists():
         return {"notes": ["Chrome trace: no report in this run"]}
     raw = read_file(state['run_dir'], f"mcp-{state['device']}.json")
-    items = build_trace_items(
-        raw) + tbt_items(state["run_dir"], state["device"])
-
-    return {"items": items, "html": page_html(raw["dom"])}
+    tbt, notes = tbt_evidence(state["run_dir"], state["device"])
+    items = build_trace_items(raw) + tbt
+    return {"items": items, "notes": notes, "html": page_html(raw["dom"])}
