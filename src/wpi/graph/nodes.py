@@ -14,6 +14,7 @@ from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.source import page_html
 from wpi.evidence.trace import record_trace
 from wpi.evidence.trace_extract import build_trace_items
+from wpi.evidence.trace_metrics import tbt_items
 from wpi.graph.prompts import COMPARE_SYSTEM, format_evidence
 from wpi.graph.schemas import Comparison
 from wpi.graph.state import InvestigationState
@@ -84,7 +85,11 @@ async def collect_trace(state: InvestigationState) -> dict:
         return {"notes": [f"Chrome trace: failed twice ({error})"]}
 
     create_run_file(state['run_dir'], f"mcp-{state['device']}.json", raw)
+
     items = build_trace_items(raw)
+    # reading a big trace blocks: a thread keeps collect_psi running meanwhile
+    items += await asyncio.to_thread(tbt_items, state['run_dir'], state['device'])
+
     log("collect_trace", f"done, {len(items)} items")
     return {"items": items, "html": page_html(raw["dom"])}
 
@@ -134,5 +139,7 @@ def load_trace(state: InvestigationState) -> dict:
     if not path.exists():
         return {"notes": ["Chrome trace: no report in this run"]}
     raw = read_file(state['run_dir'], f"mcp-{state['device']}.json")
-    items = build_trace_items(raw)
+    items = build_trace_items(
+        raw) + tbt_items(state["run_dir"], state["device"])
+
     return {"items": items, "html": page_html(raw["dom"])}

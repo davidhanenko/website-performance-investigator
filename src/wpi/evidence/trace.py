@@ -4,6 +4,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 
+from wpi.config import settings
 from wpi.evidence.models import Device
 from wpi.evidence.trace_extract import insight_names
 
@@ -59,9 +60,14 @@ def first_match(pattern: re.Pattern, text: str, what: str) -> str:
     return match.group(1)
 
 
+def trace_path(run_dir: Path, device: Device) -> Path:
+    return (run_dir / f"trace-{device}.json.gz").resolve()
+
+
 async def record_trace(url: str, device: Device, run_dir: Path) -> dict[str, str]:
     setup = DEVICES[device]
-    trace_file = (run_dir / f"trace-{device}.json.gz").resolve()
+
+    trace_file = trace_path(run_dir, device)
 
     # MCP roots: the folders the server may write to (here, the raw trace file)
     async def list_roots(context) -> types.ListRootsResult:
@@ -78,12 +84,19 @@ async def record_trace(url: str, device: Device, run_dir: Path) -> dict[str, str
 
         await call_text(session, "emulate", {"pageId": page, **setup["emulate"]})
         await call_text(session, "resize_page", {"pageId": page, **setup["screen"]})
-        await call_text(session, "navigate_page", {"pageId": page, "type": "url", "url": url})
 
-        trace = await call_text(session, "performance_start_trace", {
-            "pageId": page, "reload": True, "autoStop": True,
-            "ignoreCache": True, "filePath": str(trace_file),
+        # one cold load: record from before navigation until the page has loaded
+        await call_text(session, "performance_start_trace", {
+            "pageId": page, "reload": False, "autoStop": False,
         })
+        await call_text(session, "navigate_page", {
+            "pageId": page, "type": "url", "url": url,
+            "timeout": settings.nav_timeout_s * 1000,
+        })
+        trace = await call_text(session, "performance_stop_trace", {
+            "pageId": page, "filePath": str(trace_file),
+        })
+
         set_id = first_match(INSIGHT_SET, trace, "insight set id")
 
         raw = {"trace": trace}
@@ -94,6 +107,8 @@ async def record_trace(url: str, device: Device, run_dir: Path) -> dict[str, str
         raw["requests"] = await call_text(session, "list_network_requests", {
             "pageId": page, "resourceTypes": ["script", "stylesheet"],
         })
-        raw["dom"] = await call_text(session, "evaluate_script", {"pageId": page, "function": "() => document.documentElement.outerHTML"})
+        raw["dom"] = await call_text(session, "evaluate_script", {
+            "pageId": page, "function": "() => document.documentElement.outerHTML",
+        })
 
     return raw

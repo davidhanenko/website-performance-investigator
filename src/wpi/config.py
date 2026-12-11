@@ -15,6 +15,8 @@ class Settings(BaseSettings):
 
     # longest one Chrome load may take before it counts as failed
     load_limit_s: int = 180
+    # longest navigate_page waits for the page to load (the tool's own default)
+    nav_timeout_s: int = 100
 
 
 settings = Settings()
