@@ -6,6 +6,7 @@ from wpi.evidence.trace_extract import site
 
 MAIN_THREAD = {"inp", "tbt"}
 NO_RULE = {"fcp", "ttfb", "si"}
+URLPATTERN_SYNTAX = set(":*?+(){}\\")
 
 
 def add(files: dict, url: str, role: str, metric: str, item: EvidenceItem, **facts) -> None:
@@ -37,14 +38,34 @@ def suspect_files(by_id: dict[str, EvidenceItem], metrics: set[str]) -> dict[str
     return files
 
 
-def group_item(domain: str, files: list[dict], page_site: str) -> EvidenceItem:
-    hosts = sorted({urlsplit(f["url"]).hostname for f in files})
+def file_pattern(url: str) -> str:
+    parts = urlsplit(url)
+    # without the query the pattern matches the file with any query; a character that
+    # URLPattern reads as syntax becomes *, which still matches that character
+    path = "".join("*" if c in URLPATTERN_SYNTAX else c for c in parts.path)
+    return f"{parts.scheme}://{parts.netloc}{path}"
+
+
+def block_patterns(files: list[dict], page_hosts: set[str]) -> list[str]:
+    patterns = []
+    for host in sorted({urlsplit(f["url"]).hostname for f in files}):
+        if host in page_hosts:
+            # blocking the whole host would block the page itself: block its files one by one
+            patterns += sorted({file_pattern(f["url"]) for f in files
+                                if urlsplit(f["url"]).hostname == host})
+        else:
+            # mock_network matches one URL pattern per mock: a group needs one per host
+            patterns.append(f"*://{host}:*/*")
+    return patterns
+
+
+def group_item(domain: str, files: list[dict], page_site: str,
+               page_hosts: set[str]) -> EvidenceItem:
     data = {
         "domain": domain,
         "party": "first" if domain == page_site else "third",
         "metrics": sorted({m for f in files for m in f["metrics"]}),
-        # mock_network matches one URL pattern per mock: a group needs one per host
-        "patterns": [f"*://{host}:*/*" for host in hosts],
+        "patterns": block_patterns(files, page_hosts),
         "trace_ms": sum(f.get("trace_ms", 0) for f in files),
         "trace_ms_before_lcp": sum(f.get("trace_ms_before_lcp", 0) for f in files),
         "files": files,
@@ -73,6 +94,9 @@ def suspect_groups(items: list[EvidenceItem], metrics: set[str],
         # only http(s) files other than the page can be blocked in a test
         if f["url"].startswith("http") and f["url"] != page_url:
             groups[site(f["url"])].append(f)
-    suspects = [group_item(domain, files, site(page_url)) for domain, files in groups.items()]
+    # the asked URL may redirect to another host: neither host can be blocked whole
+    page_hosts = {urlsplit(url).hostname, urlsplit(page_url).hostname}
+    suspects = [group_item(domain, files, site(page_url), page_hosts)
+                for domain, files in groups.items()]
     suspects.sort(key=lambda s: (s.data["trace_ms"], s.data["trace_ms_before_lcp"]), reverse=True)
     return suspects, suspect_notes(metrics)
