@@ -6,11 +6,13 @@ from wpi.evidence.trace_extract import site
 
 MAIN_THREAD = {"inp", "tbt"}
 NO_RULE = {"fcp", "ttfb", "si"}
+URLPATTERN_SYNTAX = set(":*?+(){}\\")
 
 
 def add(files: dict, url: str, role: str, metric: str, item: EvidenceItem, **facts) -> None:
     # one row per file: the same script can be behind LCP and TBT
-    row = files.setdefault(url, {"url": url, "roles": [], "metrics": [], "evidence_ids": []})
+    row = files.setdefault(
+        url, {"url": url, "roles": [], "metrics": [], "evidence_ids": []})
     for key, value in (("roles", role), ("metrics", metric), ("evidence_ids", item.id)):
         if value not in row[key]:
             row[key].append(value)
@@ -37,14 +39,49 @@ def suspect_files(by_id: dict[str, EvidenceItem], metrics: set[str]) -> dict[str
     return files
 
 
-def group_item(domain: str, files: list[dict], page_site: str) -> EvidenceItem:
-    hosts = sorted({urlsplit(f["url"]).hostname for f in files})
+def file_pattern(url: str) -> str:
+    parts = urlsplit(url)
+    # without the query the pattern matches the file with any query; a character that
+    # URLPattern reads as syntax becomes *, which still matches that character
+    path = "".join("*" if c in URLPATTERN_SYNTAX else c for c in parts.path)
+    return f"{parts.scheme}://{parts.netloc}{path}"
+
+
+# Escape URLPattern syntax characters in a string so they are treated literally.
+def escape(text: str) -> str:
+    return "".join("\\" + c if c in URLPATTERN_SYNTAX else c for c in text)
+
+
+# Return a URL pattern that matches the URL exactly, with escaped syntax characters.
+def exact_pattern(url: str) -> str:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        raise ValueError(f"not an http(s) URL: {url}")
+    # the query is kept, so files that share a path (load.php?modules=a, =b) stay apart;
+    # a bare ? matches only no query; escaped syntax characters match literally
+    return f"{parts.scheme}://{parts.netloc}{escape(parts.path)}?{escape(parts.query)}"
+
+
+def block_patterns(files: list[dict], page_hosts: set[str]) -> list[str]:
+    patterns = []
+    for host in sorted({urlsplit(f["url"]).hostname for f in files}):
+        if host in page_hosts:
+            # blocking the whole host would block the page itself: block its files one by one
+            patterns += sorted({file_pattern(f["url"]) for f in files
+                                if urlsplit(f["url"]).hostname == host})
+        else:
+            # mock_network matches one URL pattern per mock: a group needs one per host
+            patterns.append(f"*://{host}:*/*")
+    return patterns
+
+
+def group_item(domain: str, files: list[dict], page_site: str,
+               page_hosts: set[str]) -> EvidenceItem:
     data = {
         "domain": domain,
         "party": "first" if domain == page_site else "third",
         "metrics": sorted({m for f in files for m in f["metrics"]}),
-        # mock_network matches one URL pattern per mock: a group needs one per host
-        "patterns": [f"*://{host}:*/*" for host in hosts],
+        "patterns": block_patterns(files, page_hosts),
         "trace_ms": sum(f.get("trace_ms", 0) for f in files),
         "trace_ms_before_lcp": sum(f.get("trace_ms_before_lcp", 0) for f in files),
         "files": files,
@@ -54,11 +91,14 @@ def group_item(domain: str, files: list[dict], page_site: str) -> EvidenceItem:
 
 
 def suspect_notes(metrics: set[str]) -> list[str]:
-    notes = [f"Suspects: no rule for {m.upper()}" for m in sorted(metrics & NO_RULE)]
+    notes = [f"Suspects: no rule for {m.upper()}" for m in sorted(
+        metrics & NO_RULE)]
     if "cls" in metrics:
-        notes.append("Suspects: none for CLS, the evidence has no layout-shift culprits")
+        notes.append(
+            "Suspects: none for CLS, the evidence has no layout-shift culprits")
     if "inp" in metrics:
-        notes.append("Suspects: INP has no lab measure; main-thread (TBT) suspects stand in")
+        notes.append(
+            "Suspects: INP has no lab measure; main-thread (TBT) suspects stand in")
     return notes
 
 
@@ -73,6 +113,10 @@ def suspect_groups(items: list[EvidenceItem], metrics: set[str],
         # only http(s) files other than the page can be blocked in a test
         if f["url"].startswith("http") and f["url"] != page_url:
             groups[site(f["url"])].append(f)
-    suspects = [group_item(domain, files, site(page_url)) for domain, files in groups.items()]
-    suspects.sort(key=lambda s: (s.data["trace_ms"], s.data["trace_ms_before_lcp"]), reverse=True)
+    # the asked URL may redirect to another host: neither host can be blocked whole
+    page_hosts = {urlsplit(url).hostname, urlsplit(page_url).hostname}
+    suspects = [group_item(domain, files, site(page_url), page_hosts)
+                for domain, files in groups.items()]
+    suspects.sort(key=lambda s: (
+        s.data["trace_ms"], s.data["trace_ms_before_lcp"]), reverse=True)
     return suspects, suspect_notes(metrics)

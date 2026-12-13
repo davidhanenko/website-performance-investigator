@@ -1,0 +1,130 @@
+import asyncio
+
+import pytest
+
+from wpi.evidence import crux, experiments
+from wpi.evidence.experiments import (
+    changes,
+    experiment_item,
+    resolve_targets,
+    run_experiment,
+    summary_line,
+)
+from wpi.evidence.findings import Finding, get_details, record_finding
+from wpi.evidence.loads import Load, summarize
+from wpi.evidence.models import EvidenceItem
+
+SUSPECT = EvidenceItem(id="suspect.ads.example", source="suspects", kind="suspect",
+                       data={"patterns": ["*://a.ads.example:*/*", "*://b.ads.example:*/*"]})
+BASE = [
+    EvidenceItem(id="baseline.lcp", source="baseline", kind="metric",
+                 data={"median_ms": 4000, "noise_ms": 300, "loads": 3}),
+    EvidenceItem(id="baseline.tbt", source="baseline", kind="metric",
+                 data={"median_ms": 600, "noise_ms": 100, "loads": 3}),
+]
+
+
+def test_resolve_targets_expands_suspects_and_keeps_patterns():
+    targets = ["suspect.ads.example", "https://cdn.example/app.js", "*://a.ads.example:*/*"]
+    assert resolve_targets(targets, [SUSPECT]) == [
+        "*://a.ads.example:*/*", "*://b.ads.example:*/*", "https://cdn.example/app.js"]
+
+
+@pytest.mark.parametrize("target", ["suspect.nope", "app.js"])
+def test_resolve_targets_refuses_what_it_cannot_block(target):
+    with pytest.raises(ValueError):
+        resolve_targets([target], [SUSPECT])
+
+
+def test_changes_count_only_above_the_noise():
+    result = summarize([Load(index=1, lcp_ms=3500, tbt_ms=560),
+                        Load(index=2, lcp_ms=3600, tbt_ms=540)], None)
+    base = {i.id.removeprefix("baseline."): i.data for i in BASE}
+    lcp, tbt = changes(base, result)
+    assert (lcp.delta_ms, lcp.verdict) == (-450, "above noise")
+    assert (tbt.delta_ms, tbt.verdict) == (-50, "within noise")
+
+
+def test_one_good_load_or_none_is_too_few_to_judge():
+    result = summarize([Load(index=1, lcp_ms=2000), Load(index=2, error="TimeoutError")], None)
+    base = {i.id.removeprefix("baseline."): i.data for i in BASE}
+    lcp, tbt = changes(base, result)
+    assert (lcp.delta_ms, lcp.verdict) == (-2000, "too few loads")
+    assert (tbt.test_ms, tbt.verdict) == (None, "too few loads")
+
+
+def test_run_experiment_blocks_numbers_and_saves(tmp_path, monkeypatch):
+    seen = []
+
+    async def fake_load_pages(url, device, mocks, n, out_dir, name):
+        seen.append((mocks, name))
+        return [Load(index=1, lcp_ms=3000, tbt_ms=500), Load(index=2, lcp_ms=3000, tbt_ms=500),
+                Load(index=3, error="TimeoutError")], None
+
+    monkeypatch.setattr(experiments, "load_pages", fake_load_pages)
+    items = [SUSPECT, *BASE]
+    first, _ = asyncio.run(run_experiment("https://example.com/", "mobile", tmp_path, items,
+                                          ["suspect.ads.example"], "ads before LCP"))
+    second, _ = asyncio.run(run_experiment("https://example.com/", "mobile", tmp_path, items,
+                                           ["https://cdn.example/app.js"], "main bundle"))
+    assert (first.id, second.id) == ("exp.1", "exp.2")
+    assert [m.route for m in seen[0][0]] == SUSPECT.data["patterns"]
+    assert all(m.abort for m in seen[0][0])
+    assert seen[1][1] == "exp-2-mobile"
+    assert len((tmp_path / "experiments-mobile.jsonl").read_text().splitlines()) == 2
+    assert experiment_item(first).data["failed_loads"] == 1
+    assert summary_line(first) == (
+        "exp.1 block suspect.ads.example: LCP 4000 → 3000 ms (-1000, noise 300, above noise); "
+        "TBT 600 → 500 ms (-100, noise 100, within noise); 1 of 3 loads failed")
+
+
+def test_run_experiment_refuses_nothing_to_block(tmp_path):
+    with pytest.raises(ValueError, match="nothing to block"):
+        asyncio.run(run_experiment("https://example.com/", "mobile", tmp_path, BASE, [], "why"))
+
+
+def test_run_experiment_needs_a_baseline(tmp_path):
+    with pytest.raises(ValueError, match="baseline"):
+        asyncio.run(run_experiment("https://example.com/", "mobile", tmp_path, [SUSPECT],
+                                   ["suspect.ads.example"], "why"))
+
+
+def test_record_finding_refuses_unknown_ids(tmp_path):
+    items = [SUSPECT, *BASE]
+    bad = record_finding(tmp_path, "mobile", items, Finding(
+        claim="ads delay LCP", label="observed", evidence_ids=["exp.9"]))
+    good = record_finding(tmp_path, "mobile", items, Finding(
+        claim="ads may delay LCP", label="suspected", evidence_ids=["suspect.ads.example"]))
+    assert (bad.ok, bad.reason) == (False, "unknown evidence ids: ['exp.9']")
+    assert good.ok
+    assert len((tmp_path / "findings-mobile.jsonl").read_text().splitlines()) == 1
+
+
+def test_get_details_finds_an_item_by_id():
+    assert get_details([SUSPECT], "suspect.ads.example") is SUSPECT
+    assert get_details([SUSPECT], "suspect.nope") is None
+
+
+def test_field_cwv_asks_for_the_origin_and_says_when_there_is_no_record(monkeypatch):
+    asked = []
+
+    async def fake_query(target, device):
+        asked.append(target)
+        return None
+
+    monkeypatch.setattr(crux, "query_crux", fake_query)
+    items = asyncio.run(crux.field_cwv("https://Example.com/a?b=1", "origin", "desktop"))
+    assert asked == [{"origin": "https://example.com"}]
+    assert [i.id for i in items] == [
+        "crux.origin.desktop.lcp", "crux.origin.desktop.inp", "crux.origin.desktop.cls"]
+    assert {i.data["no_data"] for i in items} == {"no record"}
+
+
+def test_field_cwv_marks_a_metric_the_record_lacks(monkeypatch):
+    async def fake_query(target, device):
+        return {"record": {"metrics": {"largest_contentful_paint": {"percentiles": {"p75": 3100}}}}}
+
+    monkeypatch.setattr(crux, "query_crux", fake_query)
+    lcp, inp, _ = asyncio.run(crux.field_cwv("https://example.com/", "url", "mobile"))
+    assert (lcp.data["p75"], lcp.data["rating"]) == (3100, "needs-improvement")
+    assert inp.data == {"p75": None, "rating": None, "level": "url", "no_data": "metric missing"}

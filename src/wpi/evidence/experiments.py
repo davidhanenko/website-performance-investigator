@@ -1,0 +1,129 @@
+import asyncio
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel
+
+from wpi.config import settings
+from wpi.evidence.loads import METRICS, Baseline, Load, Mock, load_pages, summarize
+from wpi.evidence.models import Device, EvidenceItem
+from wpi.runs import append_jsonl
+
+# one browser at a time: two tests loading together would slow each other down
+ONE_AT_A_TIME = asyncio.Lock()
+# with one good load the noise is 0 and any wobble would look like an effect
+MIN_LOADS = 2
+
+
+class Change(BaseModel):
+    metric: str
+    baseline_ms: float
+    # None: no test load measured this metric
+    test_ms: float | None
+    # test - baseline: negative means the change made the page faster
+    delta_ms: float | None
+    noise_ms: int
+    verdict: Literal["above noise", "within noise", "too few loads"]
+
+
+class Experiment(BaseModel):
+    id: str
+    action: Literal["block"] = "block"
+    # what the investigator asked for: suspect ids or URL patterns
+    targets: list[str]
+    patterns: list[str]
+    why: str
+    loads: list[Load]
+    changes: list[Change]
+    screenshot: str | None
+
+
+def resolve_targets(targets: list[str], items: list[EvidenceItem]) -> list[str]:
+    by_id = {item.id: item for item in items}
+    patterns = []
+    for target in targets:
+        if target.startswith("suspect."):
+            if target not in by_id:
+                raise ValueError(f"unknown suspect id: {target}")
+            patterns += by_id[target].data["patterns"]
+        # mock_network takes absolute URLPatterns only
+        elif "://" in target:
+            patterns.append(target)
+        else:
+            raise ValueError(f"not a suspect id or an absolute URL pattern: {target}")
+    return list(dict.fromkeys(patterns))
+
+
+def changes(base: dict[str, dict], result: Baseline) -> list[Change]:
+    out = []
+    for m in METRICS:
+        if m not in base:
+            continue
+        before, noise = base[m]["median_ms"], base[m]["noise_ms"]
+        test = result.metrics.get(m)
+        if test is None:
+            out.append(Change(metric=m, baseline_ms=before, test_ms=None, delta_ms=None,
+                              noise_ms=noise, verdict="too few loads"))
+            continue
+        delta = test.median_ms - before
+        if min(base[m]["loads"], len(test.values_ms)) < MIN_LOADS:
+            verdict = "too few loads"
+        else:
+            verdict = "above noise" if abs(delta) > noise else "within noise"
+        out.append(Change(metric=m, baseline_ms=before, test_ms=test.median_ms, delta_ms=delta,
+                          noise_ms=noise, verdict=verdict))
+    return out
+
+
+def next_id(run_dir: Path, device: Device) -> str:
+    path = run_dir / f"experiments-{device}.jsonl"
+    done = len(path.read_text().splitlines()) if path.exists() else 0
+    return f"exp.{done + 1}"
+
+
+async def run_experiment(url: str, device: Device, run_dir: Path, items: list[EvidenceItem],
+                         targets: list[str], why: str) -> tuple[Experiment, Path | None]:
+    patterns = resolve_targets(targets, items)
+    # no mocks would also mean the cache stays on: a plain reload, not a test
+    if not patterns:
+        raise ValueError("nothing to block")
+    base = {i.id.removeprefix("baseline."): i.data for i in items if i.source == "baseline"}
+    if not base:
+        raise ValueError("no baseline to compare with")
+    mocks = [Mock(route=p) for p in patterns]
+    async with ONE_AT_A_TIME:
+        exp_id = next_id(run_dir, device)
+        # as many loads as the baseline: medians of equal samples compare fairly
+        loads, shot = await load_pages(url, device, mocks, settings.baseline_loads,
+                                       run_dir / "loads", f"{exp_id.replace('.', '-')}-{device}")
+        result = summarize(loads, shot)
+        exp = Experiment(id=exp_id, targets=targets, patterns=patterns, why=why, loads=loads,
+                         changes=changes(base, result), screenshot=result.screenshot)
+        append_jsonl(run_dir, f"experiments-{device}.jsonl", exp)
+    return exp, shot
+
+
+def failed(exp: Experiment) -> int:
+    return sum(load.error is not None for load in exp.loads)
+
+
+def experiment_item(exp: Experiment) -> EvidenceItem:
+    return EvidenceItem(id=exp.id, source="experiment", kind="experiment", data={
+        "action": exp.action, "targets": exp.targets, "patterns": exp.patterns,
+        "changes": [c.model_dump() for c in exp.changes],
+        "loads": len(exp.loads), "failed_loads": failed(exp), "screenshot": exp.screenshot,
+    })
+
+
+def change_text(c: Change) -> str:
+    if c.test_ms is None:
+        return f"{c.metric.upper()} {c.baseline_ms:.0f} → not measured ({c.verdict})"
+    return (f"{c.metric.upper()} {c.baseline_ms:.0f} → {c.test_ms:.0f} ms "
+            f"({c.delta_ms:+.0f}, noise {c.noise_ms}, {c.verdict})")
+
+
+def summary_line(exp: Experiment) -> str:
+    parts = [change_text(c) for c in exp.changes]
+    measured = "; ".join(parts) or "no metric measured"
+    return (f"{exp.id} {exp.action} {', '.join(exp.targets)}: {measured}; "
+            f"{failed(exp)} of {len(exp.loads)} loads failed")

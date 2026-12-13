@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     load_limit_s: int = 180
     # longest navigate_page waits for the page to load (the tool's own default)
     nav_timeout_s: int = 100
+    baseline_loads: int = 3 # 3 for testing , 5 for production
+    # the investigator's limits: when one is hit the loop ends and the run is cut short
+    max_tests: int = 8
+    max_minutes: int = 90
 
 
 settings = Settings()

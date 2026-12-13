@@ -1,5 +1,5 @@
 from wpi.evidence.models import EvidenceItem
-from wpi.evidence.suspects import suspect_groups
+from wpi.evidence.suspects import exact_pattern, file_pattern, suspect_groups
 from wpi.evidence.trace_tasks import lcp_time
 
 PAGE = "https://shop.example/"
@@ -24,6 +24,17 @@ def test_main_thread_groups_by_domain_with_one_pattern_per_host():
     ads = groups[0].data
     assert ads["trace_ms"] == 250
     assert ads["patterns"] == ["*://cdn.ads.test:*/*", "*://px.ads.test:*/*"]
+
+
+def test_the_page_host_is_blocked_file_by_file_never_whole():
+    groups, _ = suspect_groups(ITEMS, {"tbt", "lcp"}, "https://example.shop/")
+    shop = next(g for g in groups if g.id == "suspect.shop.example").data
+    # the trace saw the page on shop.example, so that host can't be blocked whole
+    assert shop["patterns"] == ["https://shop.example/app.js", "https://shop.example/main.css"]
+
+
+def test_file_pattern_drops_the_query_and_stars_pattern_syntax():
+    assert file_pattern("https://h.test:8080/a/(b)+c.js?v=2#x") == "https://h.test:8080/a/*b**c.js"
 
 
 def test_page_and_unattributed_time_are_not_suspects():
@@ -57,3 +68,9 @@ def test_lcp_time_takes_the_last_event_and_an_invalidate_cancels_it():
     assert lcp_time(events, "F", 0) == 900_000
     events[invalidate] = [lcp_event(invalidate, 1000)]
     assert lcp_time(events, "F", 0) is None
+
+
+def test_exact_pattern_keeps_the_query_and_escapes_syntax():
+    assert exact_pattern("https://h.test:8080/a/(b).js?id=a+b#x") == (
+        "https://h.test:8080/a/\\(b\\).js?id=a\\+b")
+    assert exact_pattern("https://h.test/app.js") == "https://h.test/app.js?"

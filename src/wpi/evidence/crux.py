@@ -1,3 +1,4 @@
+from typing import Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -33,9 +34,32 @@ async def fetch_cwv(url: str, device: Device) -> tuple[str, dict | None]:
     record = await query_crux({"url": url}, device)
     if record:
         return "url", record
-    parts = urlparse(url)
-    record = await query_crux({"origin": f"{parts.scheme}://{parts.netloc}"}, device)
+    record = await query_crux({"origin": origin(url)}, device)
     return ("origin", record) if record else ("none", None)
+
+
+def origin(url: str) -> str:
+    parts = urlparse(url)
+    # CrUX keeps origins lowercase: Example.com would find no record
+    return f"{parts.scheme}://{parts.netloc}".lower()
+
+
+async def field_cwv(url: str, level: Literal["url", "origin"],
+                    device: Device) -> list[EvidenceItem]:
+    target = {"url": url} if level == "url" else {"origin": origin(url)}
+    record = await query_crux(target, device)
+    found = {i.id.removeprefix("crux."): i.data for i in cwv_items(record, level)} if record else {}
+    items = []
+    # one item per metric even without data, so "no real-user data" is a fact to point at
+    for name in METRICS.values():
+        data = found.get(name) or {
+            "p75": None, "rating": None, "level": level,
+            # 404: no record at this level; a record can still lack a metric (e.g. INP)
+            "no_data": "no record" if record is None else "metric missing"}
+        # level and device in the id: the gate's crux.lcp is another fact
+        items.append(EvidenceItem(id=f"crux.{level}.{device}.{name}", source="crux",
+                                  kind="metric", data=data))
+    return items
 
 
 # 75th-percentile limits: up to GOOD is good, above POOR is poor
