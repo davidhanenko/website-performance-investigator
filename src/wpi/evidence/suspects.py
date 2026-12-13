@@ -11,7 +11,8 @@ URLPATTERN_SYNTAX = set(":*?+(){}\\")
 
 def add(files: dict, url: str, role: str, metric: str, item: EvidenceItem, **facts) -> None:
     # one row per file: the same script can be behind LCP and TBT
-    row = files.setdefault(url, {"url": url, "roles": [], "metrics": [], "evidence_ids": []})
+    row = files.setdefault(
+        url, {"url": url, "roles": [], "metrics": [], "evidence_ids": []})
     for key, value in (("roles", role), ("metrics", metric), ("evidence_ids", item.id)):
         if value not in row[key]:
             row[key].append(value)
@@ -46,6 +47,21 @@ def file_pattern(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{path}"
 
 
+# Escape URLPattern syntax characters in a string so they are treated literally.
+def escape(text: str) -> str:
+    return "".join("\\" + c if c in URLPATTERN_SYNTAX else c for c in text)
+
+
+# Return a URL pattern that matches the URL exactly, with escaped syntax characters.
+def exact_pattern(url: str) -> str:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        raise ValueError(f"not an http(s) URL: {url}")
+    # the query is kept, so files that share a path (load.php?modules=a, =b) stay apart;
+    # a bare ? matches only no query; escaped syntax characters match literally
+    return f"{parts.scheme}://{parts.netloc}{escape(parts.path)}?{escape(parts.query)}"
+
+
 def block_patterns(files: list[dict], page_hosts: set[str]) -> list[str]:
     patterns = []
     for host in sorted({urlsplit(f["url"]).hostname for f in files}):
@@ -75,11 +91,14 @@ def group_item(domain: str, files: list[dict], page_site: str,
 
 
 def suspect_notes(metrics: set[str]) -> list[str]:
-    notes = [f"Suspects: no rule for {m.upper()}" for m in sorted(metrics & NO_RULE)]
+    notes = [f"Suspects: no rule for {m.upper()}" for m in sorted(
+        metrics & NO_RULE)]
     if "cls" in metrics:
-        notes.append("Suspects: none for CLS, the evidence has no layout-shift culprits")
+        notes.append(
+            "Suspects: none for CLS, the evidence has no layout-shift culprits")
     if "inp" in metrics:
-        notes.append("Suspects: INP has no lab measure; main-thread (TBT) suspects stand in")
+        notes.append(
+            "Suspects: INP has no lab measure; main-thread (TBT) suspects stand in")
     return notes
 
 
@@ -98,5 +117,6 @@ def suspect_groups(items: list[EvidenceItem], metrics: set[str],
     page_hosts = {urlsplit(url).hostname, urlsplit(page_url).hostname}
     suspects = [group_item(domain, files, site(page_url), page_hosts)
                 for domain, files in groups.items()]
-    suspects.sort(key=lambda s: (s.data["trace_ms"], s.data["trace_ms_before_lcp"]), reverse=True)
+    suspects.sort(key=lambda s: (
+        s.data["trace_ms"], s.data["trace_ms_before_lcp"]), reverse=True)
     return suspects, suspect_notes(metrics)

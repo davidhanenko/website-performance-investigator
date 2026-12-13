@@ -1,8 +1,10 @@
 import asyncio
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 import typer
+from langgraph.errors import GraphRecursionError
 
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
@@ -64,9 +66,20 @@ def investigate(
     run_dir = from_run or create_run_dir(urlparse(url).hostname)
 
     graph = build_graph(replay=from_run is not None)
-    state = asyncio.run(graph.ainvoke(
-        {'url': url, 'device': device, 'run_dir': run_dir, "force": force}))
 
+    try:
+        state = asyncio.run(graph.ainvoke(
+            {'url': url, 'device': device, 'run_dir': run_dir, "force": force,
+             "started_at": time.time()},
+            # a backstop if the model never stops: steps count every node from the start,
+            # each loop turn is 2, so about 45 turns
+            config={"recursion_limit": 100}))
+    except GraphRecursionError:
+        # the state is lost, but tests and findings were written to the run as they happened
+        typer.echo(
+            f"Stopped at the step limit. Tests and findings so far: {run_dir}")
+        raise typer.Exit(1) from None
+    
     cwv = state["cwv"]
     typer.echo(f"Real users ({cwv.level} level): {cwv.outcome}")
 
@@ -83,3 +96,11 @@ def investigate(
         typer.echo(f"Note: {note}")
 
     typer.echo(state["comparison"].model_dump_json(indent=2))
+    
+    if state.get("messages"):
+        typer.echo(
+            f"Tests run: {state['tests_run']}. Findings: {run_dir}/findings-{device}.jsonl")
+        # a run cut short may end without a summary
+        said = [m.text for m in state["messages"] if m.type == "ai" and m.text]
+        typer.echo(
+            f"Last thing the model said: {said[-1] if said else '(nothing)'}")

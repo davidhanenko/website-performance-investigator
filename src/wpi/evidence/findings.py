@@ -1,18 +1,21 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from wpi.evidence.models import Device, EvidenceItem
 from wpi.runs import append_jsonl
 
 
 class Finding(BaseModel):
-    claim: str
+    # the descriptions are what the investigator reads when it fills in record_finding
+    claim: str = Field(description="One conclusion, one sentence")
     label: Literal["observed", "suspected", "unknown"]
-    evidence_ids: list[str]
-    # what the cited tests' screenshots showed, e.g. "cookie banner gone"
-    on_screen: str | None = None
+    evidence_ids: list[str] = Field(
+        description="Ids of the evidence the claim rests on")
+    on_screen: str | None = Field(
+        default=None,
+        description="What the cited tests' screenshots showed, e.g. 'cookie banner gone'")
 
 
 class Recorded(BaseModel):

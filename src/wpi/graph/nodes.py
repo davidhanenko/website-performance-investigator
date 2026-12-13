@@ -1,9 +1,11 @@
 import asyncio
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
 import httpx
+from langchain_core.messages import SystemMessage, ToolMessage
 from langgraph.graph import END
 
 from wpi.config import settings
@@ -25,9 +27,15 @@ from wpi.evidence.trace import record_trace, trace_path
 from wpi.evidence.trace_extract import build_trace_items
 from wpi.evidence.trace_metrics import read_trace, tbt_items
 from wpi.evidence.trace_tasks import long_task_items
-from wpi.graph.prompts import COMPARE_SYSTEM, format_evidence
+from wpi.graph.prompts import (
+    COMPARE_SYSTEM,
+    INVESTIGATE_SYSTEM,
+    format_evidence,
+    investigate_context,
+)
 from wpi.graph.schemas import Comparison
 from wpi.graph.state import InvestigationState
+from wpi.graph.tools import TOOLS
 from wpi.llm import get_model
 from wpi.runs import create_run_file, save_json
 
@@ -176,6 +184,45 @@ async def baseline(state: InvestigationState) -> dict:
         f"done, {sorted(result.metrics)}, {notes or 'no failed loads'}")
     return {"items": baseline_items(result), "notes": notes}
 
+
+async def investigate(state: InvestigationState) -> dict:
+    # one tool call per turn: the limits are checked before every test
+    model = get_model().bind_tools(TOOLS, parallel_tool_calls=False)
+    # the system prompt and the context are rebuilt each turn; only the turns are kept in state
+    reply = await model.ainvoke([SystemMessage(INVESTIGATE_SYSTEM), investigate_context(state),
+                                 *state["messages"]])
+    calls = [c["name"] for c in reply.tool_calls]
+    log("investigate", f"calls {calls}" if calls else "done")
+    return {"messages": [reply]}
+
+
+def limit_hit(state: InvestigationState) -> str | None:
+    if state["tests_run"] >= settings.max_tests:
+        return f"limit of {settings.max_tests} tests reached"
+    if (time.time() - state["started_at"]) / 60 >= settings.max_minutes:
+        return f"limit of {settings.max_minutes} minutes reached"
+    return None
+
+
+def route_investigate(state: InvestigationState) -> str:
+    calls = state["messages"][-1].tool_calls
+    hit = limit_hit(state)
+    if not calls:
+        # stopping after a limit still counts as cut short: more tests might have changed the answer
+        return "cut_short" if hit else END
+    # past a limit only findings still go through: what was learned so far is kept
+    if hit and any(c["name"] != "record_finding" for c in calls):
+        return "cut_short"
+    return "tools"
+
+
+def cut_short(state: InvestigationState) -> dict:
+    reason = limit_hit(state)
+    log("cut_short", reason)
+    # every tool call needs an answer, or the saved conversation can't be sent to the model again
+    refused = [ToolMessage(f"not run: {reason}", tool_call_id=c["id"], status="error")
+               for c in state["messages"][-1].tool_calls]
+    return {"messages": refused, "notes": [f"Investigation: cut short, {reason}"]}
 
 # ====================================
 # temporary for dev mode

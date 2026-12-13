@@ -1,5 +1,5 @@
 from wpi.evidence.models import EvidenceItem
-from wpi.evidence.suspects import file_pattern, suspect_groups
+from wpi.evidence.suspects import exact_pattern, file_pattern, suspect_groups
 from wpi.evidence.trace_tasks import lcp_time
 
 PAGE = "https://shop.example/"
@@ -68,3 +68,9 @@ def test_lcp_time_takes_the_last_event_and_an_invalidate_cancels_it():
     assert lcp_time(events, "F", 0) == 900_000
     events[invalidate] = [lcp_event(invalidate, 1000)]
     assert lcp_time(events, "F", 0) is None
+
+
+def test_exact_pattern_keeps_the_query_and_escapes_syntax():
+    assert exact_pattern("https://h.test:8080/a/(b).js?id=a+b#x") == (
+        "https://h.test:8080/a/\\(b\\).js?id=a\\+b")
+    assert exact_pattern("https://h.test/app.js") == "https://h.test/app.js?"
