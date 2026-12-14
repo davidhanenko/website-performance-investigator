@@ -5,8 +5,9 @@ from typing import Literal
 from pydantic import BaseModel
 
 from wpi.config import settings
-from wpi.evidence.loads import METRICS, Baseline, Load, Mock, load_pages, summarize
+from wpi.evidence.loads import METRICS, Baseline, Load, Mock, load_pages, saved_shot, summarize
 from wpi.evidence.models import Device, EvidenceItem
+from wpi.evidence.page_check import PageCheck, judge_page
 from wpi.runs import append_jsonl
 
 # one browser at a time: two tests loading together would slow each other down
@@ -36,6 +37,9 @@ class Experiment(BaseModel):
     loads: list[Load]
     changes: list[Change]
     screenshot: str | None
+    # the screenshot judged against the baseline's; None with the reason in page_note
+    page: PageCheck | None = None
+    page_note: str | None = None
 
 
 def resolve_targets(targets: list[str], items: list[EvidenceItem]) -> list[str]:
@@ -75,6 +79,17 @@ def changes(base: dict[str, dict], result: Baseline) -> list[Change]:
     return out
 
 
+async def check_page(reference: Path | None, test: Path | None
+                     ) -> tuple[PageCheck | None, str | None]:
+    if not (reference and test and reference.exists() and test.exists()):
+        return None, "no screenshot pair to compare"
+    try:
+        return await judge_page(reference, test), None
+    # a failed check loses the verdict, not the test's numbers; the reason is kept
+    except Exception as e:
+        return None, f"check failed: {type(e).__name__}: {e}"[:200]
+
+
 def next_id(run_dir: Path, device: Device) -> str:
     path = run_dir / f"experiments-{device}.jsonl"
     done = len(path.read_text().splitlines()) if path.exists() else 0
@@ -97,8 +112,10 @@ async def run_experiment(url: str, device: Device, run_dir: Path, items: list[Ev
         loads, shot = await load_pages(url, device, mocks, settings.baseline_loads,
                                        run_dir / "loads", f"{exp_id.replace('.', '-')}-{device}")
         result = summarize(loads, shot)
+        page, note = await check_page(saved_shot(run_dir, f"baseline-{device}.json"), shot)
         exp = Experiment(id=exp_id, targets=targets, patterns=patterns, why=why, loads=loads,
-                         changes=changes(base, result), screenshot=result.screenshot)
+                         changes=changes(base, result), screenshot=result.screenshot,
+                         page=page, page_note=note)
         append_jsonl(run_dir, f"experiments-{device}.jsonl", exp)
     return exp, shot
 
@@ -112,6 +129,8 @@ def experiment_item(exp: Experiment) -> EvidenceItem:
         "action": exp.action, "targets": exp.targets, "patterns": exp.patterns,
         "changes": [c.model_dump() for c in exp.changes],
         "loads": len(exp.loads), "failed_loads": failed(exp), "screenshot": exp.screenshot,
+        "page": exp.page.page if exp.page else None,
+        "page_changed": exp.page.changed if exp.page else exp.page_note,
     })
 
 
@@ -122,8 +141,16 @@ def change_text(c: Change) -> str:
             f"({c.delta_ms:+.0f}, noise {c.noise_ms}, {c.verdict})")
 
 
+def page_text(exp: Experiment) -> str:
+    if exp.page is None:
+        return f"page not checked ({exp.page_note})"
+    if exp.page.page == "broke":
+        return f"page broke: {exp.page.changed}"
+    return "page intact"
+
+
 def summary_line(exp: Experiment) -> str:
     parts = [change_text(c) for c in exp.changes]
     measured = "; ".join(parts) or "no metric measured"
     return (f"{exp.id} {exp.action} {', '.join(exp.targets)}: {measured}; "
-            f"{failed(exp)} of {len(exp.loads)} loads failed")
+            f"{failed(exp)} of {len(exp.loads)} loads failed; {page_text(exp)}")

@@ -1,13 +1,13 @@
-import base64
 import time
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage
 
 from wpi.config import settings
-from wpi.evidence.loads import Baseline
+from wpi.evidence.loads import saved_shot
 from wpi.evidence.models import CwvCheck, EvidenceItem
 from wpi.graph.state import InvestigationState
+from wpi.llm import image_block
 
 COMPARE_SYSTEM = """You compare performance evidence for one page: \
 real-user data (crux.*; psi.field.* is the same data via PageSpeed), a PageSpeed lab run \
@@ -39,8 +39,9 @@ to block single files, pass their URLs in urls.
 - One change per test: one group, or files from one group.
 - A change counts only when its verdict is "above noise". "within noise" means no effect was \
 shown; "too few loads" means the test says nothing.
-- Compare each test's screenshot with the baseline screenshot. If the page broke (blank, main \
-content missing), the test failed and its speed-up is not a win. Say what disappeared.
+- Each test says whether the page stayed intact or broke, judged from its screenshot against \
+the unchanged page. If the page broke, the test failed and its speed-up is not a win. Say what \
+disappeared.
 - Stop when the cause is clear or the suspects run out. Tests and minutes are limited: once a \
 limit is reached, only record_finding still runs, so record what you learned and stop.
 
@@ -63,11 +64,6 @@ def format_evidence(state: InvestigationState) -> str:
     lines = [item.model_dump_json() for item in state["items"]]
     notes = "".join(f"\nMissing: {n}" for n in state.get("notes", []))
     return f"Device: {state['device']}. {gate_line(state['cwv'])}{notes}\n\n" + "\n".join(lines)
-
-
-def image_block(path: Path) -> dict:
-    return {"type": "image", "base64": base64.b64encode(path.read_bytes()).decode(),
-            "mime_type": "image/png"}
 
 
 def short_suspect(item: EvidenceItem) -> str:
@@ -112,9 +108,5 @@ def investigate_context(state: InvestigationState) -> HumanMessage:
 
 
 def baseline_shot(state: InvestigationState) -> Path | None:
-    path = state["run_dir"] / f"baseline-{state['device']}.json"
-    if not path.exists():
-        return None
-    name = Baseline.model_validate_json(path.read_text()).screenshot
-    shot = state["run_dir"] / "loads" / name if name else None
+    shot = saved_shot(state["run_dir"], f"baseline-{state['device']}.json")
     return shot if shot and shot.exists() else None
