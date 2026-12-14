@@ -121,6 +121,15 @@ def summarize(loads: list[Load], screenshot: Path | None) -> Baseline:
                     screenshot=screenshot.name if screenshot else None)
 
 
+def saved_shot(run_dir: Path, name: str) -> Path | None:
+    # the screenshot of a saved set of loads, e.g. baseline-mobile.json
+    path = run_dir / name
+    if not path.exists():
+        return None
+    shot = Baseline.model_validate_json(path.read_text()).screenshot
+    return run_dir / "loads" / shot if shot else None
+
+
 def failed_loads(baseline: Baseline) -> int:
     return sum(load.error is not None for load in baseline.loads)
 

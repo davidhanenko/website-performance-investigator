@@ -36,7 +36,8 @@ class FieldArgs(BaseModel):
 async def run_experiment(targets: list[str], urls: list[str], why: str,
                          runtime: ToolRuntime) -> Command:
     """Block the targets and urls, load the page as often as the baseline, and compare.
-    Returns the change per metric against the baseline's noise, and a screenshot."""
+    Returns the change per metric against the baseline's noise, whether the page stayed
+    intact, and a screenshot."""
     s = runtime.state
     # a file URL becomes a pattern that matches that file only
     targets = targets + [exact_pattern(u) for u in urls]

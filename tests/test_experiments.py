@@ -11,8 +11,9 @@ from wpi.evidence.experiments import (
     summary_line,
 )
 from wpi.evidence.findings import Finding, get_details, record_finding
-from wpi.evidence.loads import Load, summarize
+from wpi.evidence.loads import Baseline, Load, summarize
 from wpi.evidence.models import EvidenceItem
+from wpi.evidence.page_check import PageCheck
 
 SUSPECT = EvidenceItem(id="suspect.ads.example", source="suspects", kind="suspect",
                        data={"patterns": ["*://a.ads.example:*/*", "*://b.ads.example:*/*"]})
@@ -75,7 +76,8 @@ def test_run_experiment_blocks_numbers_and_saves(tmp_path, monkeypatch):
     assert experiment_item(first).data["failed_loads"] == 1
     assert summary_line(first) == (
         "exp.1 block suspect.ads.example: LCP 4000 → 3000 ms (-1000, noise 300, above noise); "
-        "TBT 600 → 500 ms (-100, noise 100, within noise); 1 of 3 loads failed")
+        "TBT 600 → 500 ms (-100, noise 100, within noise); 1 of 3 loads failed; "
+        "page not checked (no screenshot pair to compare)")
 
 
 def test_run_experiment_refuses_nothing_to_block(tmp_path):
@@ -128,3 +130,42 @@ def test_field_cwv_marks_a_metric_the_record_lacks(monkeypatch):
     lcp, inp, _ = asyncio.run(crux.field_cwv("https://example.com/", "url", "mobile"))
     assert (lcp.data["p75"], lcp.data["rating"]) == (3100, "needs-improvement")
     assert inp.data == {"p75": None, "rating": None, "level": "url", "no_data": "metric missing"}
+
+
+def with_screenshots(tmp_path, monkeypatch, judge):
+    # a baseline with a screenshot, and test loads that take one
+    (tmp_path / "loads").mkdir()
+    (tmp_path / "loads" / "baseline-mobile.png").write_bytes(b"\x89PNG base")
+    (tmp_path / "baseline-mobile.json").write_text(
+        Baseline(loads=[], metrics={}, screenshot="baseline-mobile.png").model_dump_json())
+
+    async def fake_load_pages(url, device, mocks, n, out_dir, name):
+        shot = out_dir / f"{name}.png"
+        shot.write_bytes(b"\x89PNG test")
+        return [Load(index=i, lcp_ms=1000, tbt_ms=100) for i in (1, 2)], shot
+
+    monkeypatch.setattr(experiments, "load_pages", fake_load_pages)
+    monkeypatch.setattr(experiments, "judge_page", judge)
+    return asyncio.run(run_experiment("https://example.com/", "mobile", tmp_path,
+                                      [SUSPECT, *BASE], ["suspect.ads.example"], "ads"))[0]
+
+
+def test_a_broken_page_is_marked_in_the_record(tmp_path, monkeypatch):
+    async def broke(reference, test):
+        assert (reference.name, test.name) == ("baseline-mobile.png", "exp-1-mobile.png")
+        return PageCheck(page="broke", changed="the main content is gone")
+
+    exp = with_screenshots(tmp_path, monkeypatch, broke)
+    assert '"page":"broke"' in (tmp_path / "experiments-mobile.jsonl").read_text()
+    assert summary_line(exp).endswith("page broke: the main content is gone")
+    assert experiment_item(exp).data["page"] == "broke"
+
+
+def test_a_failed_page_check_keeps_the_numbers_and_the_reason(tmp_path, monkeypatch):
+    async def fails(reference, test):
+        raise RuntimeError("model not found")
+
+    exp = with_screenshots(tmp_path, monkeypatch, fails)
+    assert exp.changes[0].verdict == "above noise"
+    assert summary_line(exp).endswith(
+        "page not checked (check failed: RuntimeError: model not found)")
