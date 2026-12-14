@@ -4,12 +4,20 @@ from pathlib import Path
 from langchain_core.messages import HumanMessage
 
 from wpi.config import settings
+from wpi.evidence.findings import Finding
 from wpi.evidence.loads import saved_shot
 from wpi.evidence.models import CwvCheck, EvidenceItem
+from wpi.graph.schemas import Report
 from wpi.graph.state import InvestigationState
 from wpi.llm import image_block
 
-COMPARE_SYSTEM = """You compare performance evidence for one page: \
+LABELS = """\
+- observed = measured in this run, restated without inference. A cause is observed only when \
+a test (exp.*) shows a change above noise and the page stayed intact.
+- suspected = inferred from the evidence, not proven by such a test.
+- unknown = the evidence is missing or contradicts itself."""
+
+COMPARE_SYSTEM = f"""You compare performance evidence for one page: \
 real-user data (crux.*; psi.field.* is the same data via PageSpeed), a PageSpeed lab run \
 (psi.lab.*), and a local Chrome trace (trace.*). Some sources may be missing.
 
@@ -21,13 +29,12 @@ Rules:
 - Cite evidence ids exactly as given. Never cite an id that is not in the list.
 - Field, lab and trace come from different runs and conditions: never treat their numbers as one \
 measurement; say when they disagree.
-- observed = shown directly by the cited items; suspected = inferred from them; \
-unknown = not enough evidence.
+{LABELS}
 - The element that is slow is not necessarily the cause.
 - If no metric fails, return no findings."""
 
 
-INVESTIGATE_SYSTEM = """You investigate why one page is slow, the way a developer does in \
+INVESTIGATE_SYSTEM = f"""You investigate why one page is slow, the way a developer does in \
 DevTools: pick a suspect, block it in a real browser, reload, compare with the unchanged page, \
 and decide the next move. Code runs the loads and does the arithmetic; you choose the tests and \
 say what the results mean.
@@ -47,10 +54,21 @@ limit is reached, only record_finding still runs, so record what you learned and
 
 Evidence rules:
 - Cite evidence ids exactly as given. Test results get ids exp.1, exp.2, ...
-- observed = shown by a test above noise with the page intact; suspected = inferred from the \
-evidence without such a test; unknown = not enough evidence.
+{LABELS}
 - Record each conclusion with record_finding before you stop, including what the tests ruled out.
 - When you are done, answer with a short plain-text summary and no tool call."""
+
+
+REPORT_SYSTEM = f"""You write the final report of a performance investigation of one page. \
+Review the investigator's findings, don't copy them: split a claim that mixes a measured and \
+an inferred part, lower a label the cited evidence doesn't support, note where a finding is weak \
+or tests disagree, and say what to check first. outcome is inconclusive when no finding names \
+a cause.
+Labels:
+{LABELS}
+Rules: cite ids exactly as given, at least one per finding; never mix field and lab numbers in \
+one claim; name a framework only if an evidence item shows it; a test whose page is null was not \
+checked, so it can't show the page stayed intact."""
 
 
 def gate_line(cwv: CwvCheck) -> str:
@@ -110,3 +128,26 @@ def investigate_context(state: InvestigationState) -> HumanMessage:
 def baseline_shot(state: InvestigationState) -> Path | None:
     shot = saved_shot(state["run_dir"], f"baseline-{state['device']}.json")
     return shot if shot and shot.exists() else None
+
+
+def report_context(state: InvestigationState, found: list[Finding]) -> str:
+    compared = state["comparison"].findings
+    parts = [
+        f"Page: {state['url']} on {state['device']}.",
+        gate_line(state["cwv"]),
+        "\n".join(f"Note: {n}" for n in state.get("notes", [])),
+        "Compare, before any test:\n"
+        + ("\n".join(f.model_dump_json()
+           for f in compared) or "no failing metric found"),
+        "Investigator's findings:\n"
+        + ("\n".join(f.model_dump_json() for f in found) or "none recorded"),
+        "Evidence, tests are exp.*:\n" +
+        "\n".join(i.model_dump_json() for i in state["items"]),
+    ]
+    return "\n\n".join(p for p in parts if p)
+
+
+def retry_text(report: Report, bad: set[str]) -> str:
+    return (f"\n\nYour report:\n{report.model_dump_json()}\n\nIt cites ids that are not in "
+            f"this run: {sorted(bad)}. For each, use the right id from the material, or drop "
+            "the claim if it isn't worth keeping. Return the whole report again.")

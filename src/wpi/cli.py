@@ -67,6 +67,10 @@ def investigate(
 
     graph = build_graph(replay=from_run is not None)
 
+    # everything the run learns is saved as it goes, so a replay can always rebuild the report
+    rebuild = (f"Rebuild the report from what was saved: "
+               f"wpi investigate {url} --device {device} --from-run {run_dir}")
+
     try:
         state = asyncio.run(graph.ainvoke(
             {'url': url, 'device': device, 'run_dir': run_dir, "force": force,
@@ -79,28 +83,10 @@ def investigate(
         typer.echo(
             f"Stopped at the step limit. Tests and findings so far: {run_dir}")
         raise typer.Exit(1) from None
-    
-    cwv = state["cwv"]
-    typer.echo(f"Real users ({cwv.level} level): {cwv.outcome}")
+    except Exception:
+        typer.echo(f"Run failed. {rebuild}")
+        raise
 
-    for item in cwv.items:
-        typer.echo(
-            f"  {item.id}: p75 {item.data['p75']} ({item.data['rating']})")
-
-    if 'comparison' not in state:
-        typer.echo(
-            "No problem for real users. Use --force to investigate anyway.")
-        return
-
-    for note in state.get('notes', []):
-        typer.echo(f"Note: {note}")
-
-    typer.echo(state["comparison"].model_dump_json(indent=2))
-    
-    if state.get("messages"):
-        typer.echo(
-            f"Tests run: {state['tests_run']}. Findings: {run_dir}/findings-{device}.jsonl")
-        # a run cut short may end without a summary
-        said = [m.text for m in state["messages"] if m.type == "ai" and m.text]
-        typer.echo(
-            f"Last thing the model said: {said[-1] if said else '(nothing)'}")
+    # every path through the graph ends in a report, so this key is always set
+    typer.echo(state["report_md"])
+    typer.echo(f"Run files: {run_dir}")

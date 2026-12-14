@@ -6,10 +6,11 @@ from pathlib import Path
 
 import httpx
 from langchain_core.messages import SystemMessage, ToolMessage
-from langgraph.graph import END
 
 from wpi.config import settings
 from wpi.evidence.crux import fetch_cwv, judge
+from wpi.evidence.experiments import Experiment, experiment_item
+from wpi.evidence.findings import Finding
 from wpi.evidence.loads import (
     NO_OP,
     Baseline,
@@ -30,14 +31,18 @@ from wpi.evidence.trace_tasks import long_task_items
 from wpi.graph.prompts import (
     COMPARE_SYSTEM,
     INVESTIGATE_SYSTEM,
+    REPORT_SYSTEM,
     format_evidence,
     investigate_context,
+    report_context,
+    retry_text,
 )
-from wpi.graph.schemas import Comparison
+from wpi.graph.report import pass_markdown, render, save_report
+from wpi.graph.schemas import Comparison, Report
 from wpi.graph.state import InvestigationState
 from wpi.graph.tools import TOOLS
 from wpi.llm import get_model
-from wpi.runs import create_run_file, save_json
+from wpi.runs import create_run_file, read_jsonl, save_json
 
 
 def log(node: str, event: str) -> None:
@@ -65,7 +70,7 @@ async def check_cwv(state: InvestigationState) -> dict:
 
 def route_gate(state: InvestigationState) -> str | list[str]:
     if state["cwv"].outcome == "pass" and not state["force"]:
-        return END
+        return "pass_report"
     # a list of names fans out: both collectors start in the same step
     return ["collect_psi", "collect_trace"]
 
@@ -145,6 +150,7 @@ async def compare(state: InvestigationState) -> dict:
     if unknown:
         raise ValueError(
             f"compare cited unknown evidence ids: {sorted(unknown)}")
+    save_json(state["run_dir"], f"comparison-{state['device']}.json", result)
     log("compare", f"done, {len(result.findings)} findings")
     return {"comparison": result}
 
@@ -209,7 +215,7 @@ def route_investigate(state: InvestigationState) -> str:
     hit = limit_hit(state)
     if not calls:
         # stopping after a limit still counts as cut short: more tests might have changed the answer
-        return "cut_short" if hit else END
+        return "cut_short" if hit else "write_report"
     # past a limit only findings still go through: what was learned so far is kept
     if hit and any(c["name"] != "record_finding" for c in calls):
         return "cut_short"
@@ -219,10 +225,55 @@ def route_investigate(state: InvestigationState) -> str:
 def cut_short(state: InvestigationState) -> dict:
     reason = limit_hit(state)
     log("cut_short", reason)
+    note = f"Investigation: cut short, {reason}"
+    # saved so a replay of this run reports it too
+    (state["run_dir"] / f"cut-short-{state['device']}.txt").write_text(note)
     # every tool call needs an answer, or the saved conversation can't be sent to the model again
     refused = [ToolMessage(f"not run: {reason}", tool_call_id=c["id"], status="error")
                for c in state["messages"][-1].tool_calls]
-    return {"messages": refused, "notes": [f"Investigation: cut short, {reason}"]}
+    return {"messages": refused, "notes": [note]}
+
+
+def cited(report: Report) -> set[str]:
+    return {i for part in [*report.findings, *report.check_first] for i in part.evidence_ids}
+
+
+async def draft_report(material: str) -> Report:
+    model = get_model().with_structured_output(
+        Report, method="json_schema", include_raw=True)
+    out = await model.ainvoke([("system", REPORT_SYSTEM), ("human", material)])
+    # langchain repairs cut-off JSON: a report cut at max_tokens would pass with its end missing
+    if out["raw"].response_metadata.get("stop_reason") == "max_tokens":
+        raise ValueError("report cut off at max_tokens")
+    if out["parsing_error"]:
+        raise out["parsing_error"]
+    return out["parsed"]
+
+
+async def write_report(state: InvestigationState) -> dict:
+    log("write_report", "start")
+    found = read_jsonl(
+        state["run_dir"], f"findings-{state['device']}.jsonl", Finding)
+    material = report_context(state, found)
+    known = {item.id for item in state["items"]}
+    report = await draft_report(material)
+    bad = cited(report) - known
+    if bad:
+        log("write_report", f"retry, unknown ids {sorted(bad)}")
+        # one retry: the model fixes each id or drops the claim; what's still wrong is shown
+        report = await draft_report(material + retry_text(report, bad))
+        bad = cited(report) - known
+    md = render(report, state, bad)
+    save_report(state, md)
+    log("write_report", f"done, {report.outcome}")
+    return {"report_md": md}
+
+
+def pass_report(state: InvestigationState) -> dict:
+    md = pass_markdown(state)
+    save_report(state, md)
+    return {"report_md": md}
+
 
 # ====================================
 # temporary for dev mode
@@ -270,3 +321,21 @@ def load_baseline(state: InvestigationState) -> dict:
         return {"notes": ["Baseline: none in this run"]}
     result = Baseline.model_validate_json(path.read_text())
     return {"items": baseline_items(result), "notes": baseline_notes(result)}
+
+
+async def load_compare(state: InvestigationState) -> dict:
+    path = state["run_dir"] / f"comparison-{state['device']}.json"
+    # runs saved before the comparison file existed: compare again, live, which saves it
+    if not path.exists():
+        return await compare(state)
+    return {"comparison": Comparison.model_validate_json(path.read_text())}
+
+
+def load_investigation(state: InvestigationState) -> dict:
+    run_dir, device = state["run_dir"], state["device"]
+    # the live run put these into state as the tools ran; replay reads them back
+    tests = read_jsonl(run_dir, f"experiments-{device}.jsonl", Experiment)
+    items = [experiment_item(e) for e in tests] + \
+        read_jsonl(run_dir, "field_cwv.jsonl", EvidenceItem)
+    cut = run_dir / f"cut-short-{device}.txt"
+    return {"items": items, "notes": [cut.read_text()] if cut.exists() else []}

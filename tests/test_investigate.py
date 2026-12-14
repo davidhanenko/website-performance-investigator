@@ -3,7 +3,7 @@ import itertools
 import time
 
 from langchain_core.messages import AIMessage, ToolMessage
-from langgraph.graph import START, StateGraph
+from langgraph.graph import END, START, StateGraph
 
 from wpi.config import settings
 from wpi.evidence import crux, experiments
@@ -57,6 +57,9 @@ def run(tmp_path, monkeypatch, script, started_at=None, max_tests=8):
     monkeypatch.setattr(settings, "max_minutes", 90)
     graph = StateGraph(InvestigationState)
     add_investigator(graph, START)
+    # the loop ends in the report node, which is outside what these tests check: a stand-in
+    graph.add_node("write_report", lambda s: {})
+    graph.add_edge("write_report", END)
     state = {"url": "https://example.com/", "device": "mobile", "run_dir": tmp_path,
              "force": False, "cwv": CwvCheck(level="url", outcome="fail", failing=["lcp"]),
              "items": [SUSPECT, *BASE], "notes": [], "comparison": Comparison(findings=[]),

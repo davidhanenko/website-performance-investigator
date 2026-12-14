@@ -28,3 +28,4 @@ class InvestigationState(TypedDict):
     tests_run: Annotated[int, operator.add]
     # time.time() when the run started: the minutes limit counts from here
     started_at: float
+    report_md: str

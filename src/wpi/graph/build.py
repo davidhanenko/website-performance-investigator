@@ -11,11 +11,15 @@ from wpi.graph.nodes import (
     cut_short,
     investigate,
     load_baseline,
+    load_compare,
     load_cwv,
+    load_investigation,
     load_psi,
     load_trace,
+    pass_report,
     route_gate,
     route_investigate,
+    write_report,
 )
 from wpi.graph.state import InvestigationState
 from wpi.graph.tools import TOOLS
@@ -29,26 +33,35 @@ def build_graph(replay: bool):
     graph.add_node('check_cwv', load_cwv if replay else check_cwv)
     graph.add_node('collect_psi', load_psi if replay else collect_psi)
     graph.add_node('collect_trace', load_trace if replay else collect_trace)
-    graph.add_node('compare', compare)
+    graph.add_node('compare', load_compare if replay else compare)
     graph.add_node('build_suspects', build_suspects)
     graph.add_node('baseline', load_baseline if replay else baseline)
+    graph.add_node('pass_report', pass_report)
+    graph.add_node('write_report', write_report)
 
     # EDGES
 
     graph.add_edge(START, 'check_cwv')
  # the gate: END when real users have no problem, otherwise both collectors in parallel
     graph.add_conditional_edges("check_cwv", route_gate, [
-                                "collect_psi", "collect_trace", END])
+                                "collect_psi", "collect_trace", 'pass_report'])
     # a list of start nodes: wait for both
     graph.add_edge(["collect_psi", "collect_trace"], "compare")
     graph.add_edge("compare", "build_suspects")
     graph.add_edge("build_suspects", "baseline")
+
     if replay:
         # replay stays offline: live tests against a baseline recorded earlier would compare
         # two different days of the page
-        graph.add_edge("baseline", END)
+        # the report is rebuilt from the saved tests and findings
+        graph.add_node("load_investigation", load_investigation)
+        graph.add_edge("baseline", "load_investigation")
+        graph.add_edge("load_investigation", "write_report")
     else:
         add_investigator(graph, "baseline")
+
+    graph.add_edge("pass_report", END)
+    graph.add_edge("write_report", END)
 
     return graph.compile()
 
@@ -61,6 +74,6 @@ def add_investigator(graph: StateGraph, after: str) -> None:
     graph.add_edge(after, "investigate")
     # the loop: a tool call goes to tools and back, an answer ends, a test past a limit cuts short
     graph.add_conditional_edges("investigate", route_investigate, [
-                                "tools", "cut_short", END])
+                                "tools", "cut_short", "write_report"])
     graph.add_edge("tools", "investigate")
-    graph.add_edge("cut_short", END)
+    graph.add_edge("cut_short", "write_report")
