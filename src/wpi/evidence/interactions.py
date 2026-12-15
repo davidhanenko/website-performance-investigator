@@ -59,7 +59,7 @@ class Interaction(BaseModel):
     input_delay_ms: int | None = None
     processing_ms: int | None = None
     presentation_ms: int | None = None
-    # main-thread time per script in the long tasks around the click
+    # main-thread time per script in the long tasks that overlap the click
     scripts_ms: dict[str, int] = {}
     trace: str | None = None
     error: str | None = None
@@ -129,9 +129,23 @@ def read_click(interaction: Interaction, summary: str, breakdown: str) -> None:
         setattr(interaction, field, round(number(phase.group(1))) if phase else None)
 
 
+def click_window(events: dict) -> tuple[float, float] | None:
+    # DevTools pairs each EventTiming begin with its end by id; the longest pair is the INP one
+    begins = {e.get("id"): e for e in events["EventTiming"] if e.get("ph") == "b"
+              and e["args"]["data"].get("interactionId")
+              and e["args"]["data"].get("duration", 0) >= 1}
+    pairs = [(begins[e.get("id")]["ts"], e["ts"]) for e in events["EventTiming"]
+             if e.get("ph") == "e" and e.get("id") in begins]
+    return max(pairs, key=lambda p: p[1] - p[0], default=None)
+
+
 def scripts_in(trace_file: Path) -> dict[str, int]:
     trace = read_trace(trace_file)
-    return script_totals(trace.events, trace.threads) if trace else {}
+    window = click_window(trace.events) if trace else None
+    # the trace also holds work from before the click, such as the tracer starting up
+    if window is None:
+        return {}
+    return script_totals(trace.events, trace.threads, *window)
 
 
 async def measure_click(url: str, device: Device, out_dir: Path, n: int,

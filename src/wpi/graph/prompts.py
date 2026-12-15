@@ -78,7 +78,8 @@ failing metric, and inconclusive when none does. A cause found for a metric that
 count. A failing metric that no test or measurement covers is unknown: say it was not measured.
 Lab clicks (inp.lab.*) were each made once in this run: the control, its INP, its three parts and \
 the scripts that ran are observed; that they explain the field INP is suspected. A click with an \
-error measured nothing.
+error measured nothing. scripts_ms counts only main-thread tasks of 50 ms or more that overlap the \
+click: empty means no such task ran, not that no script ran.
 Sections (section.*) say where on the page an element from the evidence is. In every finding \
 about an element, name its section in plain words and cite the section id.
 Labels:

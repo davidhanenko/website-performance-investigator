@@ -1,9 +1,13 @@
+from collections import defaultdict
+
 from wpi.evidence.interactions import (
     Interaction,
+    click_window,
     clickable_lines,
     find_uid,
     read_click,
 )
+from wpi.evidence.trace_tasks import script_totals
 
 # as DevTools MCP 1.15.0 writes them (live check on a real page, shortened)
 SNAPSHOT = """## Latest page snapshot
@@ -55,3 +59,41 @@ def test_a_click_without_an_interaction_measures_nothing():
     click = Interaction(id="inp.lab.1", role="button", name="Menu", why="x")
     read_click(click, "Metrics (lab / observed):\n  - CLS: 0.00\n", "")
     assert click.inp_ms is None and click.processing_ms is None
+
+
+def timing(ph, id, ts, **data):
+    return {"name": "EventTiming", "ph": ph, "id": id, "pid": 1, "tid": 1, "ts": ts,
+            "args": {"data": data}}
+
+
+def click_trace():
+    events = defaultdict(list)
+    events["EventTiming"] = [
+        timing("b", "0x1", 900_000, type="pointerover", interactionId=0, duration=40),
+        timing("e", "0x1", 940_000),
+        timing("b", "0x2", 1_000_000, type="pointerdown", interactionId=7, duration=300),
+        timing("e", "0x2", 1_300_000),
+        timing("b", "0x3", 1_010_000, type="click", interactionId=7, duration=290),
+        timing("e", "0x3", 1_300_000),
+    ]
+    # the tracer starting up before the click, then the click's own handler
+    events["RunTask"] = [
+        {"name": "RunTask", "ph": "X", "pid": 1, "tid": 1, "ts": 100_000, "dur": 60_000},
+        {"name": "RunTask", "ph": "X", "pid": 1, "tid": 1, "ts": 1_050_000, "dur": 200_000},
+    ]
+    events["FunctionCall"] = [{
+        "name": "FunctionCall", "ph": "X", "pid": 1, "tid": 1, "ts": 1_060_000, "dur": 180_000,
+        "args": {"data": {"url": "https://shop.example/app.js"}},
+    }]
+    return events
+
+
+def test_the_click_window_runs_from_its_longest_event_begin_to_end():
+    assert click_window(click_trace()) == (1_000_000, 1_300_000)
+    assert click_window(defaultdict(list)) is None
+
+
+def test_only_tasks_during_the_click_count_toward_its_scripts():
+    events = click_trace()
+    assert script_totals(events, {(1, 1)}, *click_window(events)) == {
+        "https://shop.example/app.js": 180, "no script": 20}

@@ -141,12 +141,14 @@ def task_breakdowns(events: dict, threads: set):
         yield task, *task_work(task, children, installers)
 
 
-# Main-thread time per script over every long task in a trace, most first.
-def script_totals(events: dict, threads: set) -> dict[str, int]:
+# Main-thread time per script over the long tasks that overlap [start, end], most first.
+def script_totals(events: dict, threads: set, start: float, end: float) -> dict[str, int]:
     totals = defaultdict(float)
-    for _, by_script, _ in task_breakdowns(events, threads):
-        for url, ms in by_script.items():
-            totals[url] += ms
+    for task, by_script, _ in task_breakdowns(events, threads):
+        # any overlap counts, as in DevTools' eventIsInBounds
+        if task["ts"] <= end and start < task["ts"] + task["dur"]:
+            for url, ms in by_script.items():
+                totals[url] += ms
     return top(totals, MAX_SCRIPTS)
 
 
