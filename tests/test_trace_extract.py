@@ -51,14 +51,14 @@ def test_insight_savings_and_wasted_bytes(items):
 def test_lcp_element_and_full_url(items):
     data = items["trace.insight.lcp_breakdown"].data
     assert data["element"] == "IMG class='no-lazy'"
-    assert data["url"] == "https://cdn.coinme.com/wp-content/uploads/2024/03/home-mobile.webp"
+    assert data["url"] == "https://cdn.example.com/wp-content/uploads/2024/03/home-mobile.webp"
 
 
 def test_requests_marked_by_party(items):
     files = items["trace.requests"].data["files"]
     party = {f["url"]: f["party"] for f in files}
     assert (
-        party["https://coinme.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1"]
+        party["https://example.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1"]
         == "first"
     )
     assert party["https://us-assets.i.posthog.com/static/array.js"] == "third"

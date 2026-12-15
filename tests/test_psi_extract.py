@@ -70,7 +70,7 @@ def test_duplicated_js_keeps_file_name(bundle):
 
 def test_network_chain_follows_longest_path(bundle):
     data = item(bundle, "psi.lab.network-chain").data
-    assert data["chain"][0]["url"] == "https://coinme.com/"
+    assert data["chain"][0]["url"] == "https://example.com/"
     assert data["chain"][-1]["end_ms"] == data["longest_ms"]
 
 

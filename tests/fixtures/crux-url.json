@@ -2,7 +2,7 @@
   "record": {
     "key": {
       "formFactor": "PHONE",
-      "url": "https://www.theverge.com/"
+      "url": "https://www.example.com/"
     },
     "metrics": {
       "cumulative_layout_shift": {
