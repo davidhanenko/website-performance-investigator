@@ -24,3 +24,26 @@ class Comparison(BaseModel):
     findings: list[MetricFinding] = Field(
         description="One per failing metric; empty if none fail")
 
+
+class ReportFinding(BaseModel):
+    metric: Metric
+    claim: str = Field(description="One conclusion, one sentence")
+    label: Literal["observed", "suspected", "unknown"]
+    evidence_ids: list[str] = Field(
+        description="Ids the claim rests on, at least one")
+    note: str = Field(
+        description="Where the finding is weak or tests disagree; empty if neither")
+
+
+class CheckFirst(BaseModel):
+    what: str = Field(
+        description="What a developer should check, one sentence")
+    evidence_ids: list[str]
+
+
+class Report(BaseModel):
+    outcome: Literal["explained", "partly explained", "inconclusive"]
+    summary: str = Field(description="The answer in 2-3 sentences")
+    findings: list[ReportFinding]
+    check_first: list[CheckFirst] = Field(
+        description="Most likely cause first")

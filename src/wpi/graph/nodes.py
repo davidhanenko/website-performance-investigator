@@ -6,11 +6,15 @@ from pathlib import Path
 
 import httpx
 from langchain_core.messages import SystemMessage, ToolMessage
-from langgraph.graph import END
 
 from wpi.config import settings
 from wpi.evidence.crux import fetch_cwv, judge
+from wpi.evidence.elements import Section, element_refs, find_sections, section_item
+from wpi.evidence.experiments import Experiment, experiment_item
+from wpi.evidence.findings import Finding
+from wpi.evidence.interactions import Interaction, interaction_item, measure_interactions
 from wpi.evidence.loads import (
+    METRICS,
     NO_OP,
     Baseline,
     baseline_items,
@@ -30,14 +34,18 @@ from wpi.evidence.trace_tasks import long_task_items
 from wpi.graph.prompts import (
     COMPARE_SYSTEM,
     INVESTIGATE_SYSTEM,
+    REPORT_SYSTEM,
     format_evidence,
     investigate_context,
+    report_context,
+    retry_text,
 )
-from wpi.graph.schemas import Comparison
+from wpi.graph.report import pass_markdown, render, save_report
+from wpi.graph.schemas import Comparison, Report
 from wpi.graph.state import InvestigationState
 from wpi.graph.tools import TOOLS
 from wpi.llm import get_model
-from wpi.runs import create_run_file, save_json
+from wpi.runs import create_run_file, read_jsonl, save_json
 
 
 def log(node: str, event: str) -> None:
@@ -65,7 +73,7 @@ async def check_cwv(state: InvestigationState) -> dict:
 
 def route_gate(state: InvestigationState) -> str | list[str]:
     if state["cwv"].outcome == "pass" and not state["force"]:
-        return END
+        return "pass_report"
     # a list of names fans out: both collectors start in the same step
     return ["collect_psi", "collect_trace"]
 
@@ -145,29 +153,85 @@ async def compare(state: InvestigationState) -> dict:
     if unknown:
         raise ValueError(
             f"compare cited unknown evidence ids: {sorted(unknown)}")
+    save_json(state["run_dir"], f"comparison-{state['device']}.json", result)
     log("compare", f"done, {len(result.findings)} findings")
     return {"comparison": result}
 
-# Build suspect groups based on failing metrics and evidence items
+def failing(state: InvestigationState) -> set[str]:
+    cwv = state["cwv"]
+    # real-user failures decide; with no real-user data, or --force past a pass, compare's do
+    if cwv.outcome == "fail":
+        return set(cwv.failing)
+    return {f.metric for f in state["comparison"].findings}
+
+
+def loop_metrics(state: InvestigationState) -> set[str]:
+    # block-and-reload tests measure load LCP and TBT only; TBT fails only in the lab, so it
+    # gets here only when there is no real-user verdict
+    return failing(state) & set(METRICS)
+
+
+def route_to_loop(state: InvestigationState) -> str:
+    # no test can measure the failing metric: the report says so instead of testing another one
+    return "build_suspects" if loop_metrics(state) else "sections"
+
+
+def route_after_compare(state: InvestigationState) -> str:
+    # INP is measured with clicks, not loads: its own step first, then the load tests if needed
+    return "interactions" if "inp" in failing(state) else route_to_loop(state)
+
+
+async def interactions(state: InvestigationState) -> dict:
+    log("interactions", "start")
+    try:
+        found = await measure_interactions(state["url"], state["device"], state["run_dir"])
+    # no single source can stop the run: without clicks the report says INP wasn't measured
+    except Exception as e:
+        log("interactions", f"failed: {type(e).__name__}")
+        return {"notes": [f"Interactions: not measured ({type(e).__name__})"]}
+    for i in found:
+        log("interactions", f"{i.id} {i.role} {i.name!r}: "
+            f"{i.error or f'INP {i.inp_ms} ms'}")
+    return {"items": [interaction_item(i) for i in found]}
+
+
+def load_interactions(state: InvestigationState) -> dict:
+    found = read_jsonl(state["run_dir"], f"interactions-{state['device']}.jsonl", Interaction)
+    return {"items": [interaction_item(i) for i in found]}
+
+
+async def sections(state: InvestigationState) -> dict:
+    refs = element_refs(state["items"], failing(state))
+    if not refs:
+        return {}
+    log("sections", f"start, {len(refs)} elements")
+    try:
+        found = await find_sections(state["url"], state["device"], state["run_dir"], refs)
+    # no single source can stop the run: without sections the report names elements only
+    except Exception as e:
+        log("sections", f"failed: {type(e).__name__}")
+        return {"notes": [f"Sections: not found ({type(e).__name__})"]}
+    for s in found:
+        log("sections", f"{s.id} {s.element}: {s.section or s.error}")
+    return {"items": [section_item(s) for s in found]}
+
+
+def load_sections(state: InvestigationState) -> dict:
+    found = read_jsonl(state["run_dir"], f"sections-{state['device']}.jsonl", Section)
+    return {"items": [section_item(s) for s in found]}
 
 
 def build_suspects(state: InvestigationState) -> dict:
     log("build_suspects", "start")
-    cwv = state["cwv"]
-    # real-user failures decide; with no real-user data, or --force past a pass, compare's do
-    if cwv.outcome == "fail":
-        metrics = set(cwv.failing)
-    else:
-        metrics = {f.metric for f in state["comparison"].findings}
-    suspects, notes = suspect_groups(state["items"], metrics, state["url"])
+    metrics = loop_metrics(state)
+    suspects = suspect_groups(state["items"], metrics, state["url"])
     create_run_file(state["run_dir"], f"suspects-{state['device']}.json", {
         "metrics": sorted(metrics),
         "groups": [s.model_dump() for s in suspects],
-        "notes": notes,
     })
     log("build_suspects",
         f"done, {len(suspects)} groups for {sorted(metrics)}")
-    return {"items": suspects, "notes": notes}
+    return {"items": suspects}
 
 # Build the baseline for the investigation based on load metrics and screenshots
 
@@ -209,7 +273,7 @@ def route_investigate(state: InvestigationState) -> str:
     hit = limit_hit(state)
     if not calls:
         # stopping after a limit still counts as cut short: more tests might have changed the answer
-        return "cut_short" if hit else END
+        return "cut_short" if hit else "sections"
     # past a limit only findings still go through: what was learned so far is kept
     if hit and any(c["name"] != "record_finding" for c in calls):
         return "cut_short"
@@ -219,10 +283,55 @@ def route_investigate(state: InvestigationState) -> str:
 def cut_short(state: InvestigationState) -> dict:
     reason = limit_hit(state)
     log("cut_short", reason)
+    note = f"Investigation: cut short, {reason}"
+    # saved so a replay of this run reports it too
+    (state["run_dir"] / f"cut-short-{state['device']}.txt").write_text(note)
     # every tool call needs an answer, or the saved conversation can't be sent to the model again
     refused = [ToolMessage(f"not run: {reason}", tool_call_id=c["id"], status="error")
                for c in state["messages"][-1].tool_calls]
-    return {"messages": refused, "notes": [f"Investigation: cut short, {reason}"]}
+    return {"messages": refused, "notes": [note]}
+
+
+def cited(report: Report) -> set[str]:
+    return {i for part in [*report.findings, *report.check_first] for i in part.evidence_ids}
+
+
+async def draft_report(material: str) -> Report:
+    model = get_model().with_structured_output(
+        Report, method="json_schema", include_raw=True)
+    out = await model.ainvoke([("system", REPORT_SYSTEM), ("human", material)])
+    # langchain repairs cut-off JSON: a report cut at max_tokens would pass with its end missing
+    if out["raw"].response_metadata.get("stop_reason") == "max_tokens":
+        raise ValueError("report cut off at max_tokens")
+    if out["parsing_error"]:
+        raise out["parsing_error"]
+    return out["parsed"]
+
+
+async def write_report(state: InvestigationState) -> dict:
+    log("write_report", "start")
+    found = read_jsonl(
+        state["run_dir"], f"findings-{state['device']}.jsonl", Finding)
+    material = report_context(state, found)
+    known = {item.id for item in state["items"]}
+    report = await draft_report(material)
+    bad = cited(report) - known
+    if bad:
+        log("write_report", f"retry, unknown ids {sorted(bad)}")
+        # one retry: the model fixes each id or drops the claim; what's still wrong is shown
+        report = await draft_report(material + retry_text(report, bad))
+        bad = cited(report) - known
+    md = render(report, state, bad)
+    save_report(state, md)
+    log("write_report", f"done, {report.outcome}")
+    return {"report_md": md}
+
+
+def pass_report(state: InvestigationState) -> dict:
+    md = pass_markdown(state)
+    save_report(state, md)
+    return {"report_md": md}
+
 
 # ====================================
 # temporary for dev mode
@@ -270,3 +379,21 @@ def load_baseline(state: InvestigationState) -> dict:
         return {"notes": ["Baseline: none in this run"]}
     result = Baseline.model_validate_json(path.read_text())
     return {"items": baseline_items(result), "notes": baseline_notes(result)}
+
+
+async def load_compare(state: InvestigationState) -> dict:
+    path = state["run_dir"] / f"comparison-{state['device']}.json"
+    # runs saved before the comparison file existed: compare again, live, which saves it
+    if not path.exists():
+        return await compare(state)
+    return {"comparison": Comparison.model_validate_json(path.read_text())}
+
+
+def load_investigation(state: InvestigationState) -> dict:
+    run_dir, device = state["run_dir"], state["device"]
+    # the live run put these into state as the tools ran; replay reads them back
+    tests = read_jsonl(run_dir, f"experiments-{device}.jsonl", Experiment)
+    items = [experiment_item(e) for e in tests] + \
+        read_jsonl(run_dir, "field_cwv.jsonl", EvidenceItem)
+    cut = run_dir / f"cut-short-{device}.txt"
+    return {"items": items, "notes": [cut.read_text()] if cut.exists() else []}

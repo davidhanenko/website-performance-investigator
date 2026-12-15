@@ -6,6 +6,7 @@ import pytest
 from wpi.evidence.trace_extract import (
     MAX_REQUESTS,
     build_trace_items,
+    cls_culprits,
     metric_items,
     request_items,
     snake,
@@ -50,14 +51,14 @@ def test_insight_savings_and_wasted_bytes(items):
 def test_lcp_element_and_full_url(items):
     data = items["trace.insight.lcp_breakdown"].data
     assert data["element"] == "IMG class='no-lazy'"
-    assert data["url"] == "https://cdn.coinme.com/wp-content/uploads/2024/03/home-mobile.webp"
+    assert data["url"] == "https://cdn.example.com/wp-content/uploads/2024/03/home-mobile.webp"
 
 
 def test_requests_marked_by_party(items):
     files = items["trace.requests"].data["files"]
     party = {f["url"]: f["party"] for f in files}
     assert (
-        party["https://coinme.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1"]
+        party["https://example.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1"]
         == "first"
     )
     assert party["https://us-assets.i.posthog.com/static/array.js"] == "third"
@@ -85,6 +86,49 @@ def test_field_lcp_ignored():
 )
 def test_snake(name, expected):
     assert snake(name) == expected
+
+
+# the CLSCulprits detail as DevTools MCP 1.15.0 writes it (non-breaking spaces before ms)
+CLS_TEXT = """## Detailed analysis:
+The worst layout shift cluster was the cluster that started at 5,895\xa0ms and ended at \
+7,517\xa0ms, with a duration of 1,622\xa0ms.
+The score for this cluster is 0.1974.
+
+Layout shifts in this cluster:
+### Layout shift 1:
+- Impacted elements:
+  - DIV class='location__media'
+  - SECTION class='media-tiles'
+
+- Start time: 5,895\xa0ms
+- Score: 0.1399
+- Potential root causes:
+  - A non-composited animation:
+- non-composited animation: `spin`
+### Layout shift 2:
+- Impacted elements:
+  - DIV class='media-tile'
+
+- Start time: 6,517\xa0ms
+- Score: 0.0575
+- No potential root causes identified
+
+## Estimated savings: none
+"""
+
+
+def test_cls_culprits_read_the_moved_elements_and_causes():
+    data = cls_culprits(CLS_TEXT)
+    assert data["worst_cluster"] == {"start_ms": 5895, "end_ms": 7517, "score": 0.1974}
+    first, second = data["shifts"]
+    assert first["elements"] == ["DIV class='location__media'", "SECTION class='media-tiles'"]
+    assert (first["start_ms"], first["score"]) == (5895, 0.1399)
+    assert first["causes"][1] == "- non-composited animation: `spin`"
+    assert second["causes"] == []
+
+
+def test_cls_culprits_without_a_cluster_is_empty():
+    assert cls_culprits("No layout shifts were found.") == {}
 
 
 def test_items_are_small(items):

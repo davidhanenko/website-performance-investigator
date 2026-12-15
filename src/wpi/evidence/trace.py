@@ -88,18 +88,20 @@ async def open_page(device: Device, root: Path):
         await call_text(session, "resize_page", {"pageId": page, **setup["screen"]})
         yield session, page
 
+async def navigate(session: ClientSession, page: int, url: str) -> None:
+    await call_text(session, "navigate_page", {
+        "pageId": page, "type": "url", "url": url,
+        "timeout": settings.nav_timeout_s * 1000,
+    })
+
+
 # record a trace load for the given page and URL, saving it to the specified trace file
-
-
 async def trace_load(session: ClientSession, page: int, url: str, trace_file: Path) -> str:
     # one cold load: record from before navigation until the page has loaded
     await call_text(session, "performance_start_trace", {
         "pageId": page, "reload": False, "autoStop": False,
     })
-    await call_text(session, "navigate_page", {
-        "pageId": page, "type": "url", "url": url,
-        "timeout": settings.nav_timeout_s * 1000,
-    })
+    await navigate(session, page, url)
     return await call_text(session, "performance_stop_trace", {
         "pageId": page, "filePath": str(trace_file),
     })

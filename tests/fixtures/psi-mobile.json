@@ -1,9 +1,9 @@
 {
  "captchaResult": "CAPTCHA_NOT_NEEDED",
  "kind": "pagespeedonline#result",
- "id": "https://coinme.com/",
+ "id": "https://example.com/",
  "loadingExperience": {
-  "id": "https://coinme.com/",
+  "id": "https://example.com/",
   "metrics": {
    "CUMULATIVE_LAYOUT_SHIFT_SCORE": {
     "percentile": 0,
@@ -107,10 +107,10 @@
    }
   },
   "overall_category": "AVERAGE",
-  "initial_url": "https://coinme.com/"
+  "initial_url": "https://example.com/"
  },
  "originLoadingExperience": {
-  "id": "https://coinme.com",
+  "id": "https://example.com",
   "metrics": {
    "CUMULATIVE_LAYOUT_SHIFT_SCORE": {
     "percentile": 0,
@@ -214,13 +214,13 @@
    }
   },
   "overall_category": "AVERAGE",
-  "initial_url": "https://coinme.com/"
+  "initial_url": "https://example.com/"
  },
  "lighthouseResult": {
-  "requestedUrl": "https://coinme.com/",
-  "finalUrl": "https://coinme.com/",
-  "mainDocumentUrl": "https://coinme.com/",
-  "finalDisplayedUrl": "https://coinme.com/",
+  "requestedUrl": "https://example.com/",
+  "finalUrl": "https://example.com/",
+  "mainDocumentUrl": "https://example.com/",
+  "finalDisplayedUrl": "https://example.com/",
   "lighthouseVersion": "13.6.0",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.8103.78 Safari/537.36",
   "fetchTime": "2026-12-04T20:41:42.263Z",
@@ -269,7 +269,7 @@
        }
       },
       {
-       "snippet": "<img fetchpriority=\"high\" decoding=\"async\" src=\"https://cdn.coinme.com/wp-content/uploads/2024/03/home-mobile.webp\" width=\"400\" height=\"502\" alt=\"Coinme app - mobile screen view, bitcoin price.\" class=\"no-lazy\">",
+       "snippet": "<img fetchpriority=\"high\" decoding=\"async\" src=\"https://cdn.example.com/wp-content/uploads/2024/03/home-mobile.webp\" width=\"400\" height=\"502\" alt=\"Example app - mobile screen view, bitcoin price.\" class=\"no-lazy\">",
        "lhId": "page-0-IMG",
        "path": "1,HTML,1,BODY,5,MAIN,0,DIV,0,DIV,0,DIV,0,DIV,0,DIV,1,SECTION,1,DIV,0,DIV,0,PICTURE,1,IMG",
        "boundingRect": {
@@ -280,7 +280,7 @@
         "top": 418,
         "height": 467
        },
-       "nodeLabel": "Coinme app - mobile screen view, bitcoin price.",
+       "nodeLabel": "Example app - mobile screen view, bitcoin price.",
        "selector": "div.hero-media > div#hero-media-root > picture > img.no-lazy",
        "type": "node"
       }
@@ -483,10 +483,10 @@
        "experimentalFromMainFrame": true,
        "protocol": "h2",
        "resourceType": "Document",
-       "entity": "coinme.com",
+       "entity": "example.com",
        "statusCode": 200,
        "priority": "VeryHigh",
-       "url": "https://coinme.com/",
+       "url": "https://example.com/",
        "sessionTargetType": "page",
        "networkEndTime": 128.10999999940395,
        "resourceSize": 389666,
@@ -503,7 +503,7 @@
        "experimentalFromMainFrame": true,
        "networkEndTime": 226.11500000953674,
        "cache": "none",
-       "entity": "coinme.com",
+       "entity": "example.com",
        "priority": "High",
        "networkRequestTime": 141.45200000703335,
        "sessionTargetType": "page",
@@ -514,7 +514,7 @@
        "statusCode": 200,
        "resourceSize": 5266,
        "transferSize": 2559,
-       "url": "https://cdn.coinme.com/wp-content/uploads/2020/12/Coinme_Logo-Dark.svg"
+       "url": "https://cdn.example.com/wp-content/uploads/2020/12/Example_Logo-Dark.svg"
       },
       {
        "resourceType": "Font",
@@ -528,21 +528,21 @@
        "protocol": "h2",
        "transferSize": 33612,
        "statusCode": 200,
-       "entity": "coinme.com",
+       "entity": "example.com",
        "networkRequestTime": 141.51500000059605,
        "sessionTargetType": "page",
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatDisplay-Medium-1.woff2",
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatDisplay-Medium-1.woff2",
        "resourceSize": 32772,
        "isLinkPreload": true
       },
       {
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatText-Regular-1.woff2",
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatText-Regular-1.woff2",
        "transferSize": 32556,
        "networkEndTime": 223.31700000166893,
        "protocol": "h2",
        "networkRequestTime": 141.57400000095367,
        "resourceSize": 31716,
-       "entity": "coinme.com",
+       "entity": "example.com",
        "rendererStartTime": 141.22300000488758,
        "cache": "none",
        "experimentalFromMainFrame": true,
@@ -557,12 +557,12 @@
       {
        "sessionTargetType": "page",
        "protocol": "h2",
-       "entity": "coinme.com",
+       "entity": "example.com",
        "isLinkPreload": true,
        "networkRequestTime": 141.6469999998808,
        "experimentalFromMainFrame": true,
        "rendererStartTime": 141.3120000064373,
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatDisplay-Bold-1.woff2",
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatDisplay-Bold-1.woff2",
        "resourceType": "Font",
        "finished": true,
        "resourceSize": 33292,
@@ -581,11 +581,11 @@
        "resourceType": "Stylesheet",
        "sessionTargetType": "page",
        "statusCode": 200,
-       "entity": "coinme.com",
+       "entity": "example.com",
        "finished": true,
        "priority": "VeryHigh",
        "transferSize": 1029,
-       "url": "https://coinme.com/wp-content/uploads/elementor/css/local-139348-frontend-desktop.css?ver=6b11c7a974c45",
+       "url": "https://example.com/wp-content/uploads/elementor/css/local-139348-frontend-desktop.css?ver=6b11c7a974c45",
        "experimentalFromMainFrame": true,
        "resourceSize": 527,
        "cache": "none",
@@ -597,11 +597,11 @@
        "networkEndTime": 216.52099999785423,
        "cache": "none",
        "priority": "High",
-       "url": "https://cdn.coinme.com/wp-content/uploads/2024/03/home-mobile.webp",
+       "url": "https://cdn.example.com/wp-content/uploads/2024/03/home-mobile.webp",
        "experimentalFromMainFrame": true,
        "networkRequestTime": 142.00400000810623,
        "mimeType": "image/webp",
-       "entity": "coinme.com",
+       "entity": "example.com",
        "transferSize": 44369,
        "statusCode": 200,
        "sessionTargetType": "page",
@@ -611,7 +611,7 @@
       },
       {
        "resourceType": "Script",
-       "entity": "coinme.com",
+       "entity": "example.com",
        "sessionTargetType": "page",
        "protocol": "h2",
        "rendererStartTime": 141.62000000476837,
@@ -625,7 +625,7 @@
        "mimeType": "text/javascript",
        "resourceSize": 9471,
        "statusCode": 200,
-       "url": "https://coinme.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1"
+       "url": "https://example.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1"
       },
       {
        "resourceSize": 411118,
@@ -925,7 +925,7 @@
        "mimeType": "image/png",
        "transferSize": 5643,
        "networkEndTime": 1409.3729999959469,
-       "url": "https://cdn.coinme.com/wp-content/uploads/2024/03/btc_72.png",
+       "url": "https://cdn.example.com/wp-content/uploads/2024/03/btc_72.png",
        "networkRequestTime": 1345.182999998331,
        "priority": "Low",
        "resourceSize": 5096,
@@ -936,7 +936,7 @@
        "experimentalFromMainFrame": true,
        "rendererStartTime": 1344.344999998808,
        "cache": "none",
-       "entity": "coinme.com",
+       "entity": "example.com",
        "protocol": "h2"
       },
       {
@@ -1013,13 +1013,13 @@
       "initiators": [
        {
         "lineNumber": 8,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "columnNumber": 188,
         "type": "parser"
        },
        {
         "columnNumber": 330,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "lineNumber": 8,
         "type": "parser"
        },
@@ -1027,16 +1027,16 @@
         "type": "parser",
         "lineNumber": 8,
         "columnNumber": 470,
-        "url": "https://coinme.com/"
+        "url": "https://example.com/"
        },
        {
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "columnNumber": 610,
         "type": "parser",
         "lineNumber": 8
        },
        {
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "columnNumber": 187,
         "lineNumber": 3424,
         "type": "parser"
@@ -1044,36 +1044,36 @@
        {
         "columnNumber": 224,
         "lineNumber": 4337,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "type": "parser"
        },
        {
         "type": "parser",
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "lineNumber": 6386,
         "columnNumber": 129
        },
        {
         "type": "parser",
         "columnNumber": 9,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "lineNumber": 4282
        },
        {
         "lineNumber": 4747,
         "type": "parser",
         "columnNumber": 9,
-        "url": "https://coinme.com/"
+        "url": "https://example.com/"
        },
        {
         "type": "parser",
         "lineNumber": 4747,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "columnNumber": 9
        },
        {
         "columnNumber": 9,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "type": "parser",
         "lineNumber": 4747
        },
@@ -1081,28 +1081,28 @@
         "type": "parser",
         "lineNumber": 5034,
         "columnNumber": 11,
-        "url": "https://coinme.com/"
+        "url": "https://example.com/"
        },
        {
         "lineNumber": 5034,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "type": "parser",
         "columnNumber": 11
        },
        {
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "lineNumber": 5034,
         "type": "parser",
         "columnNumber": 11
        },
        {
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "columnNumber": 11,
         "lineNumber": 5034,
         "type": "parser"
        },
        {
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "columnNumber": 11,
         "type": "parser",
         "lineNumber": 5034
@@ -1110,19 +1110,19 @@
        {
         "columnNumber": 11,
         "lineNumber": 5034,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "type": "parser"
        },
        {
         "lineNumber": 5034,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "columnNumber": 11,
         "type": "parser"
        },
        {
         "columnNumber": 9,
         "lineNumber": 5526,
-        "url": "https://coinme.com/",
+        "url": "https://example.com/",
         "type": "parser"
        }
       ],
@@ -1435,7 +1435,7 @@
      "type": "treemap-data",
      "nodes": [
       {
-       "name": "https://coinme.com/",
+       "name": "https://example.com/",
        "encodedBytes": 5506,
        "children": [
         {
@@ -1479,7 +1479,7 @@
       },
       {
        "encodedBytes": 3258,
-       "name": "https://coinme.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1",
+       "name": "https://example.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1",
        "unusedBytes": 3539,
        "resourceBytes": 9471
       },
@@ -2608,23 +2608,23 @@
       },
       {
        "totalBytes": 87978,
-       "url": "https://coinme.com/"
+       "url": "https://example.com/"
       },
       {
-       "url": "https://cdn.coinme.com/wp-content/uploads/2024/03/home-mobile.webp",
+       "url": "https://cdn.example.com/wp-content/uploads/2024/03/home-mobile.webp",
        "totalBytes": 44369
       },
       {
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatDisplay-Bold-1.woff2",
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatDisplay-Bold-1.woff2",
        "totalBytes": 34132
       },
       {
        "totalBytes": 33612,
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatDisplay-Medium-1.woff2"
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatDisplay-Medium-1.woff2"
       },
       {
        "totalBytes": 32556,
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatText-Regular-1.woff2"
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatText-Regular-1.woff2"
       },
       {
        "url": "https://us-assets.i.posthog.com/static/1.457.10/dead-clicks-autocapture.js",
@@ -2636,11 +2636,11 @@
       },
       {
        "totalBytes": 5643,
-       "url": "https://cdn.coinme.com/wp-content/uploads/2024/03/btc_72.png"
+       "url": "https://cdn.example.com/wp-content/uploads/2024/03/btc_72.png"
       },
       {
        "totalBytes": 4217,
-       "url": "https://coinme.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1"
+       "url": "https://example.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1"
       }
      ],
      "type": "table",
@@ -2717,10 +2717,10 @@
        "cacheLifetimeMs": 3600000,
        "wastedBytes": 27305.600000000002,
        "totalBytes": 34132,
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatDisplay-Bold-1.woff2"
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatDisplay-Bold-1.woff2"
       },
       {
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatDisplay-Medium-1.woff2",
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatDisplay-Medium-1.woff2",
        "totalBytes": 33612,
        "wastedBytes": 26889.600000000002,
        "cacheLifetimeMs": 3600000
@@ -2729,11 +2729,11 @@
        "cacheLifetimeMs": 3600000,
        "wastedBytes": 26044.800000000003,
        "totalBytes": 32556,
-       "url": "https://coinme.com/wp-content/uploads/2020/04/RedHatText-Regular-1.woff2"
+       "url": "https://example.com/wp-content/uploads/2020/04/RedHatText-Regular-1.woff2"
       },
       {
        "wastedBytes": 3373.6000000000004,
-       "url": "https://coinme.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1",
+       "url": "https://example.com/wp-content/plugins/perfmatters/js/lazyload.min.js?ver=2.7.1",
        "totalBytes": 4217,
        "cacheLifetimeMs": 3600000
       },
@@ -2741,7 +2741,7 @@
        "cacheLifetimeMs": 3600000,
        "wastedBytes": 823.2,
        "totalBytes": 1029,
-       "url": "https://coinme.com/wp-content/uploads/elementor/css/local-139348-frontend-desktop.css?ver=6b11c7a974c45"
+       "url": "https://example.com/wp-content/uploads/elementor/css/local-139348-frontend-desktop.css?ver=6b11c7a974c45"
       }
      ]
     },
@@ -2872,7 +2872,7 @@
      "type": "table",
      "items": [
       {
-       "url": "https://coinme.com/wp-content/uploads/elementor/css/local-139348-frontend-desktop.css?ver=6b11c7a974c45",
+       "url": "https://example.com/wp-content/uploads/elementor/css/local-139348-frontend-desktop.css?ver=6b11c7a974c45",
        "wastedMs": 168,
        "totalBytes": 1029
       }
@@ -2968,7 +2968,7 @@
      "items": [
       {
        "responseTime": 13,
-       "url": "https://coinme.com/"
+       "url": "https://example.com/"
       }
      ],
      "type": "opportunity",
@@ -3222,11 +3222,11 @@
     "details": {
      "items": [
       {
-       "origin": "https://coinme.com",
+       "origin": "https://example.com",
        "serverResponseTime": 2
       },
       {
-       "origin": "https://cdn.coinme.com",
+       "origin": "https://cdn.example.com",
        "serverResponseTime": 1
       },
       {
@@ -3499,9 +3499,9 @@
         "right": 392,
         "top": 418
        },
-       "snippet": "<img fetchpriority=\"high\" decoding=\"async\" src=\"https://cdn.coinme.com/wp-content/uploads/2024/03/home-mobile.webp\" width=\"400\" height=\"502\" alt=\"Coinme app - mobile screen view, bitcoin price.\" class=\"no-lazy\">",
+       "snippet": "<img fetchpriority=\"high\" decoding=\"async\" src=\"https://cdn.example.com/wp-content/uploads/2024/03/home-mobile.webp\" width=\"400\" height=\"502\" alt=\"Example app - mobile screen view, bitcoin price.\" class=\"no-lazy\">",
        "type": "node",
-       "nodeLabel": "Coinme app - mobile screen view, bitcoin price.",
+       "nodeLabel": "Example app - mobile screen view, bitcoin price.",
        "lhId": "page-0-IMG",
        "selector": "div.hero-media > div#hero-media-root > picture > img.no-lazy",
        "path": "1,HTML,1,BODY,5,MAIN,0,DIV,0,DIV,0,DIV,0,DIV,0,DIV,1,SECTION,1,DIV,0,DIV,0,PICTURE,1,IMG"
@@ -3701,11 +3701,11 @@
             "isLongest": true,
             "transferSize": 1029,
             "children": {},
-            "url": "https://coinme.com/wp-content/uploads/elementor/css/local-139348-frontend-desktop.css?ver=6b11c7a974c45"
+            "url": "https://example.com/wp-content/uploads/elementor/css/local-139348-frontend-desktop.css?ver=6b11c7a974c45"
            }
           },
           "navStartToEndTime": 151,
-          "url": "https://coinme.com/",
+          "url": "https://example.com/",
           "transferSize": 87978
          }
         },
@@ -3744,7 +3744,7 @@
         ],
         "items": [
          {
-          "origin": "https://cdn.coinme.com",
+          "origin": "https://cdn.example.com",
           "wastedMs": 322
          }
         ]
@@ -3805,7 +3805,7 @@
      },
      "items": [
       {
-       "url": "https://coinme.com/",
+       "url": "https://example.com/",
        "total": 165.9971999999998,
        "scripting": 29.690400000000004,
        "scriptParseCompile": 2.827199999999999
@@ -3852,14 +3852,14 @@
      "items": [
       {
        "rtt": 3.809655,
-       "origin": "https://cdn.coinme.com"
+       "origin": "https://cdn.example.com"
       },
       {
        "rtt": 0.8999999999999999,
        "origin": "https://us.i.posthog.com"
       },
       {
-       "origin": "https://coinme.com",
+       "origin": "https://example.com",
        "rtt": 0.0005730656675130462
       },
       {
@@ -3899,9 +3899,9 @@
        },
        "node": {
         "lhId": "page-4-A",
-        "snippet": "<a href=\"https://help.coinme.com/en/\">",
+        "snippet": "<a href=\"https://help.example.com/en/\">",
         "path": "1,HTML,1,BODY,5,MAIN,0,DIV,0,DIV,6,SECTION,0,DIV,0,DIV,0,DIV,1,DIV,0,DIV,0,DIV,0,DIV,7,DIV,1,DIV,0,SPAN,0,SPAN,0,P,0,SPAN,1,A",
-        "nodeLabel": "support.coinme.com",
+        "nodeLabel": "support.example.com",
         "type": "node",
         "boundingRect": {
          "top": 0,
@@ -4025,7 +4025,7 @@
      },
      "items": [
       {
-       "url": "https://cdn.coinme.com/wp-content/uploads/2024/03/home-mobile.webp",
+       "url": "https://cdn.example.com/wp-content/uploads/2024/03/home-mobile.webp",
        "totalBytes": 43844,
        "wastedBytes": 31391,
        "subItems": {
@@ -4038,7 +4038,7 @@
         ]
        },
        "node": {
-        "nodeLabel": "Coinme app - mobile screen view, bitcoin price.",
+        "nodeLabel": "Example app - mobile screen view, bitcoin price.",
         "type": "node",
         "boundingRect": {
          "width": 372,
@@ -4048,14 +4048,14 @@
          "bottom": 884,
          "right": 392
         },
-        "snippet": "<img fetchpriority=\"high\" decoding=\"async\" src=\"https://cdn.coinme.com/wp-content/uploads/2024/03/home-mobile.webp\" width=\"400\" height=\"502\" alt=\"Coinme app - mobile screen view, bitcoin price.\" class=\"no-lazy\">",
+        "snippet": "<img fetchpriority=\"high\" decoding=\"async\" src=\"https://cdn.example.com/wp-content/uploads/2024/03/home-mobile.webp\" width=\"400\" height=\"502\" alt=\"Example app - mobile screen view, bitcoin price.\" class=\"no-lazy\">",
         "selector": "div.hero-media > div#hero-media-root > picture > img.no-lazy",
         "path": "1,HTML,1,BODY,5,MAIN,0,DIV,0,DIV,0,DIV,0,DIV,0,DIV,1,SECTION,1,DIV,0,DIV,0,PICTURE,1,IMG",
         "lhId": "page-0-IMG"
        }
       },
       {
-       "url": "https://cdn.coinme.com/wp-content/uploads/2024/03/btc_72.png",
+       "url": "https://cdn.example.com/wp-content/uploads/2024/03/btc_72.png",
        "wastedBytes": 5029,
        "subItems": {
         "type": "subitems",
@@ -4083,7 +4083,7 @@
         },
         "nodeLabel": "Bitcoin.",
         "lhId": "page-1-IMG",
-        "snippet": "<img decoding=\"async\" src=\"https://cdn.coinme.com/wp-content/uploads/2024/03/btc_72.png\" alt=\"Bitcoin.\" width=\"26\" height=\"26\" class=\"hero-bitcoin-icon perfmatters-lazy entered pmloaded\" data-src=\"https://cdn.coinme.com/wp-content/uploads/2024/03/btc_72.png\" data-ll-status=\"loaded\">",
+        "snippet": "<img decoding=\"async\" src=\"https://cdn.example.com/wp-content/uploads/2024/03/btc_72.png\" alt=\"Bitcoin.\" width=\"26\" height=\"26\" class=\"hero-bitcoin-icon perfmatters-lazy entered pmloaded\" data-src=\"https://cdn.example.com/wp-content/uploads/2024/03/btc_72.png\" data-ll-status=\"loaded\">",
         "selector": "div#hero-media-root > div.hero-bitcoin-price-card > div.hero-bitcoin-price-main > img.hero-bitcoin-icon",
         "type": "node"
        }
@@ -4491,12 +4491,12 @@
   ],
   "entities": [
    {
-    "name": "coinme.com",
+    "name": "example.com",
     "isFirstParty": true,
     "isUnrecognized": true,
     "origins": [
-     "https://coinme.com",
-     "https://cdn.coinme.com"
+     "https://example.com",
+     "https://cdn.example.com"
     ]
    },
    {

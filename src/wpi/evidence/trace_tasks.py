@@ -121,13 +121,8 @@ def lcp_time(events: dict, frame: str, origin_ts: float) -> float | None:
     return last["ts"]
 
 
-# Extract long task items for a given frame and set of threads.
-def long_task_items(events: dict, frame: str, threads: set) -> list[EvidenceItem]:
-    origin = time_origin(events, frame)
-    if origin is None:
-        return []
-    origin_ts, page_url = origin
-    lcp_ts = lcp_time(events, frame, origin_ts)
+# Each long task on the main thread, with its self time per script and per kind of work.
+def task_breakdowns(events: dict, threads: set):
     installers = timer_installers(events)
     work = sorted(
         (e for name in GROUPS for e in events[name] if (
@@ -135,7 +130,6 @@ def long_task_items(events: dict, frame: str, threads: set) -> list[EvidenceItem
         key=lambda e: (e["ts"], -e["dur"]),
     )
     starts = [e["ts"] for e in work]
-    tasks, totals, before_lcp = [], defaultdict(float), defaultdict(float)
     for task in events["RunTask"]:
         if (task["pid"], task["tid"]) not in threads:
             continue
@@ -144,7 +138,29 @@ def long_task_items(events: dict, frame: str, threads: set) -> list[EvidenceItem
         hi = bisect_left(starts, task["ts"] + task["dur"])
         children = [e for e in work[lo:hi] if (
             e["pid"], e["tid"]) == (task["pid"], task["tid"])]
-        by_script, by_work = task_work(task, children, installers)
+        yield task, *task_work(task, children, installers)
+
+
+# Main-thread time per script over the long tasks that overlap [start, end], most first.
+def script_totals(events: dict, threads: set, start: float, end: float) -> dict[str, int]:
+    totals = defaultdict(float)
+    for task, by_script, _ in task_breakdowns(events, threads):
+        # any overlap counts, as in DevTools' eventIsInBounds
+        if task["ts"] <= end and start < task["ts"] + task["dur"]:
+            for url, ms in by_script.items():
+                totals[url] += ms
+    return top(totals, MAX_SCRIPTS)
+
+
+# Extract long task items for a given frame and set of threads.
+def long_task_items(events: dict, frame: str, threads: set) -> list[EvidenceItem]:
+    origin = time_origin(events, frame)
+    if origin is None:
+        return []
+    origin_ts, page_url = origin
+    lcp_ts = lcp_time(events, frame, origin_ts)
+    tasks, totals, before_lcp = [], defaultdict(float), defaultdict(float)
+    for task, by_script, by_work in task_breakdowns(events, threads):
         for url, ms in by_script.items():
             totals[url] += ms
             # every long task counts here, not only the ones shown in long_tasks

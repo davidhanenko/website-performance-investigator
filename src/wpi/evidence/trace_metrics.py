@@ -18,6 +18,7 @@ NEEDED = {
     "ResourceSendRequest", "ResourceReceiveResponse", "ResourceFinish",
     "TimerInstall", "navigationStart",
     "largestContentfulPaint::Candidate", "largestContentfulPaint::Invalidate",
+    "EventTiming",
 }
 
 

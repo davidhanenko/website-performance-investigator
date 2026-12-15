@@ -19,9 +19,11 @@ SUSPECT = EvidenceItem(id="suspect.ads.example", source="suspects", kind="suspec
                        data={"patterns": ["*://a.ads.example:*/*", "*://b.ads.example:*/*"]})
 BASE = [
     EvidenceItem(id="baseline.lcp", source="baseline", kind="metric",
-                 data={"median_ms": 4000, "noise_ms": 300, "loads": 3}),
+                 data={"median_ms": 4000, "noise_ms": 300, "values_ms": [3900, 4000, 4200],
+                       "loads": 3}),
     EvidenceItem(id="baseline.tbt", source="baseline", kind="metric",
-                 data={"median_ms": 600, "noise_ms": 100, "loads": 3}),
+                 data={"median_ms": 600, "noise_ms": 100, "values_ms": [550, 600, 650],
+                       "loads": 3}),
 ]
 
 
@@ -37,21 +39,23 @@ def test_resolve_targets_refuses_what_it_cannot_block(target):
         resolve_targets([target], [SUSPECT])
 
 
-def test_changes_count_only_above_the_noise():
+def test_changes_carry_every_load_and_no_verdict():
     result = summarize([Load(index=1, lcp_ms=3500, tbt_ms=560),
                         Load(index=2, lcp_ms=3600, tbt_ms=540)], None)
     base = {i.id.removeprefix("baseline."): i.data for i in BASE}
     lcp, tbt = changes(base, result)
-    assert (lcp.delta_ms, lcp.verdict) == (-450, "above noise")
-    assert (tbt.delta_ms, tbt.verdict) == (-50, "within noise")
+    # the model decides whether a change is real, from all the loads
+    assert (lcp.delta_ms, lcp.baseline_values_ms, lcp.test_values_ms) == (
+        -450, [3900, 4000, 4200], [3500, 3600])
+    assert tbt.delta_ms == -50 and "verdict" not in tbt.model_dump()
 
 
-def test_one_good_load_or_none_is_too_few_to_judge():
+def test_a_metric_no_test_load_measured_has_no_test_value():
     result = summarize([Load(index=1, lcp_ms=2000), Load(index=2, error="TimeoutError")], None)
     base = {i.id.removeprefix("baseline."): i.data for i in BASE}
     lcp, tbt = changes(base, result)
-    assert (lcp.delta_ms, lcp.verdict) == (-2000, "too few loads")
-    assert (tbt.test_ms, tbt.verdict) == (None, "too few loads")
+    assert (lcp.delta_ms, lcp.test_values_ms) == (-2000, [2000])
+    assert (tbt.test_ms, tbt.test_values_ms) == (None, [])
 
 
 def test_run_experiment_blocks_numbers_and_saves(tmp_path, monkeypatch):
@@ -75,9 +79,10 @@ def test_run_experiment_blocks_numbers_and_saves(tmp_path, monkeypatch):
     assert len((tmp_path / "experiments-mobile.jsonl").read_text().splitlines()) == 2
     assert experiment_item(first).data["failed_loads"] == 1
     assert summary_line(first) == (
-        "exp.1 block suspect.ads.example: LCP 4000 → 3000 ms (-1000, noise 300, above noise); "
-        "TBT 600 → 500 ms (-100, noise 100, within noise); 1 of 3 loads failed; "
-        "page not checked (no screenshot pair to compare)")
+        "exp.1 block suspect.ads.example: "
+        "LCP 4000 → 3000 ms (-1000; baseline loads 3900/4000/4200, test loads 3000/3000); "
+        "TBT 600 → 500 ms (-100; baseline loads 550/600/650, test loads 500/500); "
+        "1 of 3 loads failed; page not checked (no screenshot pair to compare)")
 
 
 def test_run_experiment_refuses_nothing_to_block(tmp_path):
@@ -166,6 +171,6 @@ def test_a_failed_page_check_keeps_the_numbers_and_the_reason(tmp_path, monkeypa
         raise RuntimeError("model not found")
 
     exp = with_screenshots(tmp_path, monkeypatch, fails)
-    assert exp.changes[0].verdict == "above noise"
+    assert exp.changes[0].test_values_ms
     assert summary_line(exp).endswith(
         "page not checked (check failed: RuntimeError: model not found)")

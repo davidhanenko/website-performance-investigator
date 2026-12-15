@@ -3,7 +3,13 @@ from pathlib import Path
 
 import pytest
 
-from wpi.evidence.psi_extract import build_bundle, field_items, field_level, is_failed
+from wpi.evidence.psi_extract import (
+    build_bundle,
+    field_items,
+    field_level,
+    is_failed,
+    layout_shift_items,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "psi-mobile.json"
 METRICS = {"metrics": {"X": {}}}
@@ -64,8 +70,29 @@ def test_duplicated_js_keeps_file_name(bundle):
 
 def test_network_chain_follows_longest_path(bundle):
     data = item(bundle, "psi.lab.network-chain").data
-    assert data["chain"][0]["url"] == "https://coinme.com/"
+    assert data["chain"][0]["url"] == "https://example.com/"
     assert data["chain"][-1]["end_ms"] == data["longest_ms"]
+
+
+def shift_row(score, label, selector):
+    rect = {"top": 89, "left": 0, "width": 412, "height": 368, "bottom": 457, "right": 412}
+    return {"score": score, "node": {"type": "node", "nodeLabel": label, "selector": selector,
+                                     "snippet": "<div>", "boundingRect": rect}}
+
+
+def test_layout_shifts_name_the_moved_element_biggest_first():
+    rows = [shift_row(0.0015, "Cookie banner", "div#onetrust-banner-sdk"),
+            shift_row(0.193, "Header Banner", "section.location > div.location__media")]
+    audits = {"layout-shifts": {"title": "Avoid large layout shifts", "score": 0,
+                                "details": {"type": "table", "items": rows}}}
+    [shifts] = layout_shift_items(audits)
+    first = shifts.data["shifts"][0]
+    assert (first["label"], first["score"]) == ("Header Banner", 0.193)
+    assert first["rect"] == {"top": 89, "left": 0, "width": 412, "height": 368}
+
+
+def test_no_layout_shift_no_item(bundle):
+    assert item(bundle, "psi.lab.layout-shifts") is None
 
 
 def test_bundle_is_small(bundle):

@@ -29,6 +29,18 @@ LCP_ELEMENT = re.compile(
     r"The LCP element \((.+?), nodeId: \d+\)(?: is an image fetched from (\S+) )?"
 )
 
+# CLSCulprits detail text: the worst cluster, then one "### Layout shift N:" block per shift
+CLS_CLUSTER = re.compile(
+    r"cluster that started at ([\d,.]+)\sms and ended at ([\d,.]+)\sms.*?"
+    r"score for this cluster is (\d+(?:\.\d+)?)", re.DOTALL)
+SHIFT_START = re.compile(r"^### Layout shift \d+:$", re.MULTILINE)
+SHIFT_ELEMENTS = re.compile(r"- Impacted elements:\n((?:  - .+\n?)+)")
+SHIFT_TIME = re.compile(r"- Start time: ([\d,.]+)\sms")
+SHIFT_SCORE = re.compile(r"- Score: (\d+(?:\.\d+)?)")
+CAUSES = "- Potential root causes:"
+MAX_SHIFTS = 5
+MAX_CAUSE_LINES = 6
+
 REQUEST = re.compile(r"^reqid=\d+ \w+ (\S+)", re.MULTILINE)
 MAX_REQUESTS = 20
 
@@ -114,6 +126,40 @@ def insight_data(block: str) -> dict:
     return data
 
 
+def layout_shift(block: str) -> dict:
+    elements = SHIFT_ELEMENTS.search(block)
+    start = SHIFT_TIME.search(block)
+    score = SHIFT_SCORE.search(block)
+    causes = []
+    # the causes are free text (animation names, failure reasons): keep the first lines as is
+    if CAUSES in block:
+        lines = block.split(CAUSES, 1)[1].splitlines()
+        causes = [line.strip() for line in lines if line.strip()][:MAX_CAUSE_LINES]
+    return {
+        "start_ms": round(number(start.group(1))) if start else None,
+        "score": float(score.group(1)) if score else None,
+        # debug names as Chrome writes them: tag, id and class, e.g. DIV class='hero'
+        "elements": [e.strip().removeprefix("- ") for e in elements.group(1).splitlines()]
+        if elements else [],
+        "causes": causes,
+    }
+
+
+def cls_culprits(text: str) -> dict:
+    cluster = CLS_CLUSTER.search(text)
+    if not cluster:
+        return {}
+    # the shift blocks end where the next "## " section starts
+    shifts = text.split("Layout shifts in this cluster:", 1)[-1].split("\n## ", 1)[0]
+    blocks = SHIFT_START.split(shifts)[1:MAX_SHIFTS + 1]
+    return {
+        "worst_cluster": {"start_ms": round(number(cluster.group(1))),
+                          "end_ms": round(number(cluster.group(2))),
+                          "score": float(cluster.group(3))},
+        "shifts": [layout_shift(b) for b in blocks],
+    }
+
+
 def insight_items(raw: dict[str, str]) -> list[EvidenceItem]:
     # the summary lists each insight as a block starting at "insight name:"
     blocks = raw["trace"].split("insight name: ")[1:]
@@ -126,6 +172,8 @@ def insight_items(raw: dict[str, str]) -> list[EvidenceItem]:
             if element:
                 data["element"] = element.group(1)
                 data["url"] = element.group(2)
+        elif name == "CLSCulprits":
+            data.update(cls_culprits(raw.get(f"insight:{name}", "")))
         items.append(
             EvidenceItem(
                 id=f"trace.insight.{snake(name)}", source="trace", kind="insight", data=data

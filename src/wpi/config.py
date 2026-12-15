@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     # the investigator's limits: when one is hit the loop ends and the run is cut short
     max_tests: int = 8
     max_minutes: int = 90
+    # INP: how many controls are clicked, each once on a fresh load
+    max_interactions: int = 5
 
 
 settings = Settings()

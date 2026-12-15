@@ -221,6 +221,27 @@ def chain_items(audits: dict) -> list[EvidenceItem]:
     return [EvidenceItem(id="psi.lab.network-chain", source="psi", kind="chain", data=data)]
 
 
+def layout_shift_items(audits: dict) -> list[EvidenceItem]:
+    audit = audits.get("layout-shifts")
+    rows = (audit or {}).get("details", {}).get("items", [])
+    # kept even when the lab run passes: real users can shift more than one lab load does
+    if not rows:
+        return []
+    shifts = []
+    for row in sorted(rows, key=lambda r: r["score"], reverse=True)[:MAX_ROWS]:
+        node = row["node"]
+        rect = node.get("boundingRect", {})
+        shifts.append({
+            "score": round(row["score"], 4),
+            "label": node.get("nodeLabel"),
+            "selector": node.get("selector"),
+            "snippet": node.get("snippet", "")[:200],
+            "rect": {k: rect.get(k) for k in ("top", "left", "width", "height")},
+        })
+    return [EvidenceItem(id="psi.lab.layout-shifts", source="psi", kind="element",
+                         data={"title": audit["title"], "shifts": shifts})]
+
+
 def build_bundle(report: dict, device: str) -> Bundle:
     audits = report["lighthouseResult"]["audits"]
     level = field_level(report)
@@ -228,6 +249,7 @@ def build_bundle(report: dict, device: str) -> Bundle:
         field_items(report, level)
         + lab_metric_items(audits)
         + lcp_items(audits)
+        + layout_shift_items(audits)
         + resource_items(audits)
         + reflow_items(audits)
         + chain_items(audits)
