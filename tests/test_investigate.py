@@ -57,9 +57,9 @@ def run(tmp_path, monkeypatch, script, started_at=None, max_tests=8):
     monkeypatch.setattr(settings, "max_minutes", 90)
     graph = StateGraph(InvestigationState)
     add_investigator(graph, START)
-    # the loop ends in the report node, which is outside what these tests check: a stand-in
-    graph.add_node("write_report", lambda s: {})
-    graph.add_edge("write_report", END)
+    # the loop ends in the sections node, which is outside what these tests check: a stand-in
+    graph.add_node("sections", lambda s: {})
+    graph.add_edge("sections", END)
     state = {"url": "https://example.com/", "device": "mobile", "run_dir": tmp_path,
              "force": False, "cwv": CwvCheck(level="url", outcome="fail", failing=["lcp"]),
              "items": [SUSPECT, *BASE], "notes": [], "comparison": Comparison(findings=[]),
@@ -169,6 +169,28 @@ def test_urls_are_blocked_exactly_query_included(tmp_path, monkeypatch):
                     AIMessage("done"))
     run(tmp_path, monkeypatch, script)
     assert loads == [["https://cdn.example/load.php?m=a\\+b"]]
+
+
+def route(failing, outcome="fail", compared=()):
+    findings = [{"metric": m, "failing_in": ["lab"], "explained": "no", "work": "",
+                 "label": "unknown", "evidence_ids": [], "missing": []} for m in compared]
+    return nodes.route_to_loop({"cwv": CwvCheck(level="url", outcome=outcome, failing=failing),
+                                "comparison": Comparison(findings=findings)})
+
+
+def test_tests_run_only_for_a_failing_metric_a_load_can_measure():
+    assert route(["lcp", "inp"]) == "build_suspects"
+    # INP or CLS alone: block-and-reload can't measure them, so the report says so
+    assert route(["inp"]) == "sections"
+    assert route(["cls"]) == "sections"
+    # no real-user verdict: lab failures from compare decide, TBT included
+    assert route([], outcome="unknown", compared=["tbt"]) == "build_suspects"
+
+
+def test_failing_inp_goes_to_clicks_first():
+    state = {"cwv": CwvCheck(level="url", outcome="fail", failing=["inp"]),
+             "comparison": Comparison(findings=[])}
+    assert nodes.route_after_compare(state) == "interactions"
 
 
 def test_replay_stays_offline_and_never_starts_the_investigator():

@@ -9,16 +9,22 @@ from wpi.graph.nodes import (
     collect_trace,
     compare,
     cut_short,
+    interactions,
     investigate,
     load_baseline,
     load_compare,
     load_cwv,
+    load_interactions,
     load_investigation,
     load_psi,
+    load_sections,
     load_trace,
     pass_report,
+    route_after_compare,
     route_gate,
     route_investigate,
+    route_to_loop,
+    sections,
     write_report,
 )
 from wpi.graph.state import InvestigationState
@@ -34,8 +40,10 @@ def build_graph(replay: bool):
     graph.add_node('collect_psi', load_psi if replay else collect_psi)
     graph.add_node('collect_trace', load_trace if replay else collect_trace)
     graph.add_node('compare', load_compare if replay else compare)
+    graph.add_node('interactions', load_interactions if replay else interactions)
     graph.add_node('build_suspects', build_suspects)
     graph.add_node('baseline', load_baseline if replay else baseline)
+    graph.add_node('sections', load_sections if replay else sections)
     graph.add_node('pass_report', pass_report)
     graph.add_node('write_report', write_report)
 
@@ -47,7 +55,11 @@ def build_graph(replay: bool):
                                 "collect_psi", "collect_trace", 'pass_report'])
     # a list of start nodes: wait for both
     graph.add_edge(["collect_psi", "collect_trace"], "compare")
-    graph.add_edge("compare", "build_suspects")
+    # each failing metric goes the way that can measure it: INP to clicks, LCP/TBT to load tests,
+    # and a metric no step measures on to the report, which says so
+    graph.add_conditional_edges("compare", route_after_compare, [
+                                "interactions", "build_suspects", "sections"])
+    graph.add_conditional_edges("interactions", route_to_loop, ["build_suspects", "sections"])
     graph.add_edge("build_suspects", "baseline")
 
     if replay:
@@ -56,10 +68,12 @@ def build_graph(replay: bool):
         # the report is rebuilt from the saved tests and findings
         graph.add_node("load_investigation", load_investigation)
         graph.add_edge("baseline", "load_investigation")
-        graph.add_edge("load_investigation", "write_report")
+        graph.add_edge("load_investigation", "sections")
     else:
         add_investigator(graph, "baseline")
 
+    # every path ends here: the elements behind the failing metrics get their page sections
+    graph.add_edge("sections", "write_report")
     graph.add_edge("pass_report", END)
     graph.add_edge("write_report", END)
 
@@ -74,6 +88,6 @@ def add_investigator(graph: StateGraph, after: str) -> None:
     graph.add_edge(after, "investigate")
     # the loop: a tool call goes to tools and back, an answer ends, a test past a limit cuts short
     graph.add_conditional_edges("investigate", route_investigate, [
-                                "tools", "cut_short", "write_report"])
+                                "tools", "cut_short", "sections"])
     graph.add_edge("tools", "investigate")
-    graph.add_edge("cut_short", "write_report")
+    graph.add_edge("cut_short", "sections")

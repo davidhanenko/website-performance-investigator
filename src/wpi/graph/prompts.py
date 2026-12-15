@@ -13,9 +13,15 @@ from wpi.llm import image_block
 
 LABELS = """\
 - observed = measured in this run, restated without inference. A cause is observed only when \
-a test (exp.*) shows a change above noise and the page stayed intact.
+a test's (exp.*) loads clearly separate from the unchanged page's loads, which you explain, and \
+the page stayed intact.
 - suspected = inferred from the evidence, not proven by such a test.
-- unknown = the evidence is missing or contradicts itself."""
+- unknown = the evidence is missing or contradicts itself.
+- For layout shifts, which elements moved and by how much is observed; a root cause DevTools \
+names for a shift is suspected."""
+
+# what PageSpeed and the trace say about the LCP element: where an LCP investigation starts
+LCP_ELEMENT = ("psi.lab.lcp-element", "trace.insight.lcp_breakdown")
 
 COMPARE_SYSTEM = f"""You compare performance evidence for one page: \
 real-user data (crux.*; psi.field.* is the same data via PageSpeed), a PageSpeed lab run \
@@ -41,11 +47,14 @@ say what the results mean.
 
 How to test:
 - Test what is tied to the failing metrics.
+- For LCP, start from the LCP element: test what delays it (its own file, render-blocking \
+files, scripts that run before it).
 - Test a suspect group before its single files. Split a group only after it showed an effect; \
 to block single files, pass their URLs in urls.
 - One change per test: one group, or files from one group.
-- A change counts only when its verdict is "above noise". "within noise" means no effect was \
-shown; "too few loads" means the test says nothing.
+- Each test lists every load next to the unchanged page's loads. Decide whether a change is \
+real by comparing it with how much the unchanged page varies from load to load, and say why. \
+One or two loads say little.
 - Each test says whether the page stayed intact or broke, judged from its screenshot against \
 the unchanged page. If the page broke, the test failed and its speed-up is not a win. Say what \
 disappeared.
@@ -62,8 +71,16 @@ Evidence rules:
 REPORT_SYSTEM = f"""You write the final report of a performance investigation of one page. \
 Review the investigator's findings, don't copy them: split a claim that mixes a measured and \
 an inferred part, lower a label the cited evidence doesn't support, note where a finding is weak \
-or tests disagree, and say what to check first. outcome is inconclusive when no finding names \
-a cause.
+or tests disagree, and say what to check first.
+The report is about the failing metrics: the ones real users fail or, with no real-user data, \
+the ones that fail in the lab. outcome is explained when a finding names a cause for every \
+failing metric, and inconclusive when none does. A cause found for a metric that passes doesn't \
+count. A failing metric that no test or measurement covers is unknown: say it was not measured.
+Lab clicks (inp.lab.*) were each made once in this run: the control, its INP, its three parts and \
+the scripts that ran are observed; that they explain the field INP is suspected. A click with an \
+error measured nothing.
+Sections (section.*) say where on the page an element from the evidence is. In every finding \
+about an element, name its section in plain words and cite the section id.
 Labels:
 {LABELS}
 Rules: cite ids exactly as given, at least one per finding; never mix field and lab numbers in \
@@ -98,6 +115,7 @@ def investigate_context(state: InvestigationState) -> HumanMessage:
     suspects = [short_suspect(i) for i in items if i.source == "suspects"]
     baseline = [i.model_dump_json() for i in items if i.source == "baseline"]
     others = [i.id for i in items if i.source not in ("suspects", "baseline")]
+    lcp_element = [i.model_dump_json() for i in items if i.id in LCP_ELEMENT]
     findings = state["comparison"].findings
     minutes_left = settings.max_minutes - \
         (time.time() - state["started_at"]) / 60
@@ -109,6 +127,7 @@ def investigate_context(state: InvestigationState) -> HumanMessage:
         "What the evidence explains so far:\n"
         + ("\n".join(f.model_dump_json()
            for f in findings) or "no failing metric found"),
+        "The LCP element:\n" + "\n".join(lcp_element) if lcp_element else "",
         "Suspects, most main-thread time first:\n" +
         ("\n".join(suspects) or "none"),
         "Baseline, the unchanged page:\n" +

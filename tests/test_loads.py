@@ -44,7 +44,7 @@ def test_summarize_skips_failed_loads():
     assert result.metrics["lcp"].noise_ms == 400
     assert result.metrics["tbt"].values_ms == [800, 500]
     items = {i.id: i.data for i in baseline_items(result)}
-    assert items["baseline.tbt"] == {"median_ms": 650, "noise_ms": 300,
+    assert items["baseline.tbt"] == {"median_ms": 650, "noise_ms": 300, "values_ms": [800, 500],
                                      "loads": 2, "failed_loads": 1, "to_trace_end": 0}
 
 

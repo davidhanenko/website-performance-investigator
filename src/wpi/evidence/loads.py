@@ -137,7 +137,7 @@ def failed_loads(baseline: Baseline) -> int:
 def baseline_items(baseline: Baseline) -> list[EvidenceItem]:
     items = []
     for m, s in baseline.metrics.items():
-        data = {"median_ms": s.median_ms, "noise_ms": s.noise_ms,
+        data = {"median_ms": s.median_ms, "noise_ms": s.noise_ms, "values_ms": s.values_ms,
                 "loads": len(s.values_ms), "failed_loads": failed_loads(baseline)}
         if m == "tbt":
             # without a quiet window TBT runs to the trace's end: say how often that happened

@@ -9,9 +9,12 @@ from langchain_core.messages import SystemMessage, ToolMessage
 
 from wpi.config import settings
 from wpi.evidence.crux import fetch_cwv, judge
+from wpi.evidence.elements import Section, element_refs, find_sections, section_item
 from wpi.evidence.experiments import Experiment, experiment_item
 from wpi.evidence.findings import Finding
+from wpi.evidence.interactions import Interaction, interaction_item, measure_interactions
 from wpi.evidence.loads import (
+    METRICS,
     NO_OP,
     Baseline,
     baseline_items,
@@ -154,26 +157,81 @@ async def compare(state: InvestigationState) -> dict:
     log("compare", f"done, {len(result.findings)} findings")
     return {"comparison": result}
 
-# Build suspect groups based on failing metrics and evidence items
+def failing(state: InvestigationState) -> set[str]:
+    cwv = state["cwv"]
+    # real-user failures decide; with no real-user data, or --force past a pass, compare's do
+    if cwv.outcome == "fail":
+        return set(cwv.failing)
+    return {f.metric for f in state["comparison"].findings}
+
+
+def loop_metrics(state: InvestigationState) -> set[str]:
+    # block-and-reload tests measure load LCP and TBT only; TBT fails only in the lab, so it
+    # gets here only when there is no real-user verdict
+    return failing(state) & set(METRICS)
+
+
+def route_to_loop(state: InvestigationState) -> str:
+    # no test can measure the failing metric: the report says so instead of testing another one
+    return "build_suspects" if loop_metrics(state) else "sections"
+
+
+def route_after_compare(state: InvestigationState) -> str:
+    # INP is measured with clicks, not loads: its own step first, then the load tests if needed
+    return "interactions" if "inp" in failing(state) else route_to_loop(state)
+
+
+async def interactions(state: InvestigationState) -> dict:
+    log("interactions", "start")
+    try:
+        found = await measure_interactions(state["url"], state["device"], state["run_dir"])
+    # no single source can stop the run: without clicks the report says INP wasn't measured
+    except Exception as e:
+        log("interactions", f"failed: {type(e).__name__}")
+        return {"notes": [f"Interactions: not measured ({type(e).__name__})"]}
+    for i in found:
+        log("interactions", f"{i.id} {i.role} {i.name!r}: "
+            f"{i.error or f'INP {i.inp_ms} ms'}")
+    return {"items": [interaction_item(i) for i in found]}
+
+
+def load_interactions(state: InvestigationState) -> dict:
+    found = read_jsonl(state["run_dir"], f"interactions-{state['device']}.jsonl", Interaction)
+    return {"items": [interaction_item(i) for i in found]}
+
+
+async def sections(state: InvestigationState) -> dict:
+    refs = element_refs(state["items"], failing(state))
+    if not refs:
+        return {}
+    log("sections", f"start, {len(refs)} elements")
+    try:
+        found = await find_sections(state["url"], state["device"], state["run_dir"], refs)
+    # no single source can stop the run: without sections the report names elements only
+    except Exception as e:
+        log("sections", f"failed: {type(e).__name__}")
+        return {"notes": [f"Sections: not found ({type(e).__name__})"]}
+    for s in found:
+        log("sections", f"{s.id} {s.element}: {s.section or s.error}")
+    return {"items": [section_item(s) for s in found]}
+
+
+def load_sections(state: InvestigationState) -> dict:
+    found = read_jsonl(state["run_dir"], f"sections-{state['device']}.jsonl", Section)
+    return {"items": [section_item(s) for s in found]}
 
 
 def build_suspects(state: InvestigationState) -> dict:
     log("build_suspects", "start")
-    cwv = state["cwv"]
-    # real-user failures decide; with no real-user data, or --force past a pass, compare's do
-    if cwv.outcome == "fail":
-        metrics = set(cwv.failing)
-    else:
-        metrics = {f.metric for f in state["comparison"].findings}
-    suspects, notes = suspect_groups(state["items"], metrics, state["url"])
+    metrics = loop_metrics(state)
+    suspects = suspect_groups(state["items"], metrics, state["url"])
     create_run_file(state["run_dir"], f"suspects-{state['device']}.json", {
         "metrics": sorted(metrics),
         "groups": [s.model_dump() for s in suspects],
-        "notes": notes,
     })
     log("build_suspects",
         f"done, {len(suspects)} groups for {sorted(metrics)}")
-    return {"items": suspects, "notes": notes}
+    return {"items": suspects}
 
 # Build the baseline for the investigation based on load metrics and screenshots
 
@@ -215,7 +273,7 @@ def route_investigate(state: InvestigationState) -> str:
     hit = limit_hit(state)
     if not calls:
         # stopping after a limit still counts as cut short: more tests might have changed the answer
-        return "cut_short" if hit else "write_report"
+        return "cut_short" if hit else "sections"
     # past a limit only findings still go through: what was learned so far is kept
     if hit and any(c["name"] != "record_finding" for c in calls):
         return "cut_short"

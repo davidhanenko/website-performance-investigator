@@ -12,8 +12,6 @@ from wpi.runs import append_jsonl
 
 # one browser at a time: two tests loading together would slow each other down
 ONE_AT_A_TIME = asyncio.Lock()
-# with one good load the noise is 0 and any wobble would look like an effect
-MIN_LOADS = 2
 
 
 class Change(BaseModel):
@@ -23,8 +21,11 @@ class Change(BaseModel):
     test_ms: float | None
     # test - baseline: negative means the change made the page faster
     delta_ms: float | None
+    # the baseline's spread (max - min of its loads)
     noise_ms: int
-    verdict: Literal["above noise", "within noise", "too few loads"]
+    # every load, not a verdict: the model judges a change against how much the page varies
+    baseline_values_ms: list[int] = []
+    test_values_ms: list[int] = []
 
 
 class Experiment(BaseModel):
@@ -63,19 +64,16 @@ def changes(base: dict[str, dict], result: Baseline) -> list[Change]:
     for m in METRICS:
         if m not in base:
             continue
-        before, noise = base[m]["median_ms"], base[m]["noise_ms"]
+        before = base[m]["median_ms"]
         test = result.metrics.get(m)
-        if test is None:
-            out.append(Change(metric=m, baseline_ms=before, test_ms=None, delta_ms=None,
-                              noise_ms=noise, verdict="too few loads"))
-            continue
-        delta = test.median_ms - before
-        if min(base[m]["loads"], len(test.values_ms)) < MIN_LOADS:
-            verdict = "too few loads"
-        else:
-            verdict = "above noise" if abs(delta) > noise else "within noise"
-        out.append(Change(metric=m, baseline_ms=before, test_ms=test.median_ms, delta_ms=delta,
-                          noise_ms=noise, verdict=verdict))
+        out.append(Change(
+            metric=m, baseline_ms=before, noise_ms=base[m]["noise_ms"],
+            test_ms=test.median_ms if test else None,
+            delta_ms=test.median_ms - before if test else None,
+            # runs saved before values were kept have only the median
+            baseline_values_ms=base[m].get("values_ms", []),
+            test_values_ms=test.values_ms if test else [],
+        ))
     return out
 
 
@@ -134,11 +132,16 @@ def experiment_item(exp: Experiment) -> EvidenceItem:
     })
 
 
+def values(ms: list[int]) -> str:
+    return "/".join(str(v) for v in ms) or "none"
+
+
 def change_text(c: Change) -> str:
+    loads = f"baseline loads {values(c.baseline_values_ms)}, test loads {values(c.test_values_ms)}"
     if c.test_ms is None:
-        return f"{c.metric.upper()} {c.baseline_ms:.0f} → not measured ({c.verdict})"
+        return f"{c.metric.upper()} {c.baseline_ms:.0f} → not measured ({loads})"
     return (f"{c.metric.upper()} {c.baseline_ms:.0f} → {c.test_ms:.0f} ms "
-            f"({c.delta_ms:+.0f}, noise {c.noise_ms}, {c.verdict})")
+            f"({c.delta_ms:+.0f}; {loads})")
 
 
 def page_text(exp: Experiment) -> str:

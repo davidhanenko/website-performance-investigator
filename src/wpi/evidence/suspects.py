@@ -4,8 +4,6 @@ from urllib.parse import urlsplit
 from wpi.evidence.models import EvidenceItem
 from wpi.evidence.trace_extract import site
 
-MAIN_THREAD = {"inp", "tbt"}
-NO_RULE = {"fcp", "ttfb", "si"}
 URLPATTERN_SYNTAX = set(":*?+(){}\\")
 
 
@@ -33,7 +31,7 @@ def suspect_files(by_id: dict[str, EvidenceItem], metrics: set[str]) -> dict[str
                 psi_bytes=f.get("totalBytes"))
         for url, ms in scripts.data["before_lcp_ms"].items() if scripts else []:
             add(files, url, "script", "lcp", scripts, trace_ms_before_lcp=ms)
-    if metrics & MAIN_THREAD and scripts:
+    if "tbt" in metrics and scripts:
         for url, ms in scripts.data["scripts_ms"].items():
             add(files, url, "script", "tbt", scripts, trace_ms=ms)
     return files
@@ -90,20 +88,7 @@ def group_item(domain: str, files: list[dict], page_site: str,
     return EvidenceItem(id=f"suspect.{domain}", source="suspects", kind="suspect", data=data)
 
 
-def suspect_notes(metrics: set[str]) -> list[str]:
-    notes = [f"Suspects: no rule for {m.upper()}" for m in sorted(
-        metrics & NO_RULE)]
-    if "cls" in metrics:
-        notes.append(
-            "Suspects: none for CLS, the evidence has no layout-shift culprits")
-    if "inp" in metrics:
-        notes.append(
-            "Suspects: INP has no lab measure; main-thread (TBT) suspects stand in")
-    return notes
-
-
-def suspect_groups(items: list[EvidenceItem], metrics: set[str],
-                   url: str) -> tuple[list[EvidenceItem], list[str]]:
+def suspect_groups(items: list[EvidenceItem], metrics: set[str], url: str) -> list[EvidenceItem]:
     by_id = {item.id: item for item in items}
     scripts = by_id.get("trace.scripts")
     # the page after redirects, as the trace saw it
@@ -119,4 +104,4 @@ def suspect_groups(items: list[EvidenceItem], metrics: set[str],
                 for domain, files in groups.items()]
     suspects.sort(key=lambda s: (
         s.data["trace_ms"], s.data["trace_ms_before_lcp"]), reverse=True)
-    return suspects, suspect_notes(metrics)
+    return suspects

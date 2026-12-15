@@ -19,7 +19,7 @@ def ids(groups):
 
 
 def test_main_thread_groups_by_domain_with_one_pattern_per_host():
-    groups, _ = suspect_groups(ITEMS, {"tbt"}, PAGE)
+    groups = suspect_groups(ITEMS, {"tbt"}, PAGE)
     assert ids(groups) == ["suspect.ads.test", "suspect.shop.example"]
     ads = groups[0].data
     assert ads["trace_ms"] == 250
@@ -27,7 +27,7 @@ def test_main_thread_groups_by_domain_with_one_pattern_per_host():
 
 
 def test_the_page_host_is_blocked_file_by_file_never_whole():
-    groups, _ = suspect_groups(ITEMS, {"tbt", "lcp"}, "https://example.shop/")
+    groups = suspect_groups(ITEMS, {"tbt", "lcp"}, "https://example.shop/")
     shop = next(g for g in groups if g.id == "suspect.shop.example").data
     # the trace saw the page on shop.example, so that host can't be blocked whole
     assert shop["patterns"] == ["https://shop.example/app.js", "https://shop.example/main.css"]
@@ -38,23 +38,22 @@ def test_file_pattern_drops_the_query_and_stars_pattern_syntax():
 
 
 def test_page_and_unattributed_time_are_not_suspects():
-    groups, _ = suspect_groups(ITEMS, {"tbt"}, PAGE)
+    groups = suspect_groups(ITEMS, {"tbt"}, PAGE)
     urls = {f["url"] for g in groups for f in g.data["files"]}
     assert PAGE not in urls and "no script" not in urls
 
 
 def test_lcp_only_run_keeps_lcp_files_and_drops_tbt_only_scripts():
-    groups, _ = suspect_groups(ITEMS, {"lcp"}, PAGE)
+    groups = suspect_groups(ITEMS, {"lcp"}, PAGE)
     assert ids(groups) == ["suspect.shop.example"]
     files = {f["url"]: f["roles"] for f in groups[0].data["files"]}
     assert files == {"https://shop.example/main.css": ["render_blocking"],
                      "https://shop.example/app.js": ["script"]}
 
 
-def test_metrics_without_suspects_leave_a_note():
-    groups, notes = suspect_groups(ITEMS, {"cls", "si"}, PAGE)
-    assert groups == []
-    assert len(notes) == 2
+def test_inp_and_cls_get_no_script_suspects():
+    # a load test can't measure them: main-thread scripts no longer stand in for INP
+    assert suspect_groups(ITEMS, {"inp", "cls"}, PAGE) == []
 
 
 def lcp_event(name, ts_ms, size=100):
