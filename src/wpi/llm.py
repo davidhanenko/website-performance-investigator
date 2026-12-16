@@ -8,7 +8,9 @@ from wpi.config import settings
 
 
 def get_model(model: str | None = None, effort: str | None = None):
-    return init_chat_model(model=model or settings.model, effort=effort or settings.effort)
+    # langchain sets no timeout by default: a call whose answer never comes would wait forever
+    return init_chat_model(model=model or settings.model, effort=effort or settings.effort,
+                           timeout=settings.model_timeout_s)
 
 
 def image_block(path: Path) -> dict:

@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 import httpx
+from langchain_core.exceptions import ModelError
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from wpi.config import settings
@@ -287,9 +288,16 @@ async def baseline(state: InvestigationState) -> dict:
 async def investigate(state: InvestigationState) -> dict:
     # one tool call per turn: the limits are checked before every test
     model = get_model().bind_tools(TOOLS, parallel_tool_calls=False)
-    # the system prompt and the context are rebuilt each turn; only the turns are kept in state
-    reply = await model.ainvoke([SystemMessage(INVESTIGATE_SYSTEM), investigate_context(state),
-                                 *state["messages"]])
+    try:
+        # the system prompt and the context are rebuilt each turn; only the turns are kept in state
+        reply = await model.ainvoke([SystemMessage(INVESTIGATE_SYSTEM),
+                                     investigate_context(state), *state["messages"]])
+    except ModelError as e:
+        # the client already retried it: a call that still fails ends the investigation, not the run
+        if not e.is_retryable:
+            raise
+        log("investigate", f"failed: {type(e).__name__}")
+        return {"stopped": [f"the model call failed after its retries ({type(e).__name__})"]}
     calls = [c["name"] for c in reply.tool_calls]
     log("investigate", f"calls {calls}" if calls else "done")
     return {"messages": [reply]}
@@ -304,6 +312,9 @@ def limit_hit(state: InvestigationState) -> str | None:
 
 
 def route_investigate(state: InvestigationState) -> str:
+    # a failed model call left no reply to route on
+    if state["stopped"]:
+        return "cut_short"
     calls = state["messages"][-1].tool_calls
     hit = limit_hit(state)
     if not calls:
@@ -330,14 +341,16 @@ def ask_split(state: InvestigationState) -> dict:
 
 
 def cut_short(state: InvestigationState) -> dict:
-    reason = limit_hit(state)
+    reason = state["stopped"][-1] if state["stopped"] else limit_hit(state)
     log("cut_short", reason)
     note = f"Investigation: cut short, {reason}"
     # saved so a replay of this run reports it too
     (state["run_dir"] / f"cut-short-{state['device']}.txt").write_text(note)
+    # a failed model call leaves no tool call open; a limit can
+    calls = [] if state["stopped"] else state["messages"][-1].tool_calls
     # every tool call needs an answer, or the saved conversation can't be sent to the model again
     refused = [ToolMessage(f"not run: {reason}", tool_call_id=c["id"], status="error")
-               for c in state["messages"][-1].tool_calls]
+               for c in calls]
     return {"messages": refused, "notes": [note]}
 
 
