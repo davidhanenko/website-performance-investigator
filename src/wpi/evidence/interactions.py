@@ -1,4 +1,3 @@
-"""INP in the lab: click the controls a user is likely to use, each while a trace records."""
 import asyncio
 import re
 from pathlib import Path
@@ -20,7 +19,8 @@ from wpi.runs import append_jsonl
 CLICKABLE = {"button", "link", "tab", "menuitem", "checkbox", "radio", "switch", "combobox",
              "option", "treeitem", "slider"}
 # a snapshot line: uid=1_9 button "Toggle navigation menu" expandable
-SNAPSHOT_LINE = re.compile(r'^\s*uid=(\S+) (\w+) "(.*?)"(?: (.*))?$', re.MULTILINE)
+SNAPSHOT_LINE = re.compile(
+    r'^\s*uid=(\S+) (\w+) "(.*?)"(?: (.*))?$', re.MULTILINE)
 MAX_SHOWN = 200
 
 NAVIGATED = "Page navigated to"
@@ -92,7 +92,8 @@ async def pick_controls(url: str, device: Device, out_dir: Path) -> list[Control
         Picks, method="json_schema")
     picks = await model.ainvoke([
         SystemMessage(PICK_SYSTEM.format(n=settings.max_interactions)),
-        HumanMessage(f"Page: {url}\n\n" + "\n".join(clickable_lines(snapshot))),
+        HumanMessage(f"Page: {url}\n\n" +
+                     "\n".join(clickable_lines(snapshot))),
     ])
     return picks.controls[:settings.max_interactions]
 
@@ -119,23 +120,34 @@ async def click_once(session: ClientSession, page: int, url: str, control: Contr
     return click, summary, breakdown
 
 
-def read_click(interaction: Interaction, summary: str, breakdown: str) -> None:
+def lab_inp(summary: str) -> int | None:
     inp = INP_LINE.search(summary)
-    interaction.inp_ms = round(number(inp.group(1))) if inp else None
+    return round(number(inp.group(1))) if inp else None
+
+
+def read_click(interaction: Interaction, summary: str, breakdown: str) -> None:
+    interaction.inp_ms = lab_inp(summary)
     event = LONGEST.search(breakdown)
     interaction.event = event.group(1) if event else None
     for field, label in PHASES.items():
         phase = re.search(rf"\d\. {label}: ([\d,.]+)\sms", breakdown)
-        setattr(interaction, field, round(number(phase.group(1))) if phase else None)
+        setattr(interaction, field, round(
+            number(phase.group(1))) if phase else None)
 
 
 def click_window(events: dict) -> tuple[float, float] | None:
-    # DevTools pairs each EventTiming begin with its end by id; the longest pair is the INP one
-    begins = {e.get("id"): e for e in events["EventTiming"] if e.get("ph") == "b"
-              and e["args"]["data"].get("interactionId")
-              and e["args"]["data"].get("duration", 0) >= 1}
-    pairs = [(begins[e.get("id")]["ts"], e["ts"]) for e in events["EventTiming"]
-             if e.get("ph") == "e" and e.get("id") in begins]
+    # ids get reused in a trace: like DevTools, each end closes the latest open begin of its id
+    open_begins: dict[str, list[dict]] = {}
+    pairs = []
+    for e in sorted(events["EventTiming"], key=lambda e: e["ts"]):
+        if e.get("ph") == "b":
+            open_begins.setdefault(e.get("id"), []).append(e)
+        elif e.get("ph") == "e" and open_begins.get(e.get("id")):
+            begin = open_begins[e.get("id")].pop()
+            data = begin["args"]["data"]
+            if data.get("interactionId") and data.get("duration", 0) >= 1:
+                pairs.append((begin["ts"], e["ts"]))
+    # the longest pair of a real interaction is the INP one
     return max(pairs, key=lambda p: p[1] - p[0], default=None)
 
 
@@ -161,7 +173,8 @@ async def measure_click(url: str, device: Device, out_dir: Path, n: int,
     # a hidden or missing control, or a load that hangs, loses this click, not the others
     except Exception as e:
         # MCP errors start with the emulation lines: the last line says what went wrong
-        interaction.error = f"{type(e).__name__}: {str(e).splitlines()[-1]}"[:200]
+        interaction.error = f"{type(e).__name__}: {str(e).splitlines()[-1]}"[
+            :200]
         return interaction
     if NAVIGATED in click:
         interaction.error = "the click opened another page"

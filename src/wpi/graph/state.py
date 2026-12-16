@@ -26,6 +26,8 @@ class InvestigationState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     # each finished test adds 1; starts at 0
     tests_run: Annotated[int, operator.add]
+    # why the investigator stopped before a limit: a model call that failed after its retries
+    stopped: Annotated[list[str], operator.add]
     # time.time() when the run started: the minutes limit counts from here
     started_at: float
     report_md: str

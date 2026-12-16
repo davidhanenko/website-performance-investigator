@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from wpi.evidence import crux, experiments, findings
 from wpi.evidence.models import Device
 from wpi.evidence.suspects import exact_pattern
-from wpi.graph.prompts import image_block
+from wpi.graph.prompts import image_block, left_line
 from wpi.runs import append_jsonl
 
 
@@ -35,17 +35,18 @@ class FieldArgs(BaseModel):
 
 async def run_experiment(targets: list[str], urls: list[str], why: str,
                          runtime: ToolRuntime) -> Command:
-    """Block the targets and urls, load the page as often as the baseline, and compare.
-    Returns per metric the medians and every load of the baseline and the test, whether the
-    page stayed intact, and a screenshot."""
+    """Block the targets and urls, load the page as often as the baseline (and repeat its
+    click, if it has one), and compare. Returns per metric the medians and every load of the
+    baseline and the test, whether the page stayed intact, and the screenshots."""
     s = runtime.state
     # a file URL becomes a pattern that matches that file only
     targets = targets + [exact_pattern(u) for u in urls]
-    exp, shot = await experiments.run_experiment(s["url"], s["device"], s["run_dir"], s["items"],
-                                                 targets, why)
-    content = [{"type": "text", "text": experiments.summary_line(exp)}]
-    content += [image_block(shot)
-                ] if shot else [{"type": "text", "text": "No screenshot."}]
+    exp, shots = await experiments.run_experiment(s["url"], s["device"], s["run_dir"],
+                                                  s["items"], targets, why)
+    content = [{"type": "text", "text": experiments.summary_line(exp) + "\n" +
+                left_line(s["tests_run"] + 1, s["started_at"])}]
+    content += [image_block(shot) for shot in shots] or [
+        {"type": "text", "text": "No screenshot."}]
     # Command: the result also goes into state, so later findings can cite exp.N
     return Command(update={
         "items": [experiments.experiment_item(exp)],

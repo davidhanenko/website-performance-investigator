@@ -5,7 +5,7 @@ from langchain_core.messages import HumanMessage
 
 from wpi.config import settings
 from wpi.evidence.findings import Finding
-from wpi.evidence.loads import saved_shot
+from wpi.evidence.loads import SLOW_INP_MS, saved_shot, slowest_click
 from wpi.evidence.models import CwvCheck, EvidenceItem
 from wpi.graph.schemas import Report
 from wpi.graph.state import InvestigationState
@@ -49,6 +49,11 @@ How to test:
 - Test what is tied to the failing metrics.
 - For LCP, start from the LCP element: test what delays it (its own file, render-blocking \
 files, scripts that run before it).
+- For CLS, start from the layout shifts (shift.*): what moved, what changed on screen and what \
+ran just before each. Block what ran before the worst shift (shift.1) first.
+- For INP, start from the slowest click: block the scripts that ran during it first (click_ms). \
+Each test repeats that click and judges the page after it: a block that makes the click fast \
+by breaking what the click opens has failed.
 - Test a suspect group before its single files. Split a group only after it showed an effect; \
 to block single files, pass their URLs in urls.
 - One change per test: one group, or files from one group.
@@ -76,17 +81,34 @@ The report is about the failing metrics: the ones real users fail or, with no re
 the ones that fail in the lab. outcome is explained when a finding names a cause for every \
 failing metric, and inconclusive when none does. A cause found for a metric that passes doesn't \
 count. A failing metric that no test or measurement covers is unknown: say it was not measured.
-Lab clicks (inp.lab.*) were each made once in this run: the control, its INP, its three parts and \
-the scripts that ran are observed; that they explain the field INP is suspected. A click with an \
-error measured nothing. scripts_ms counts only main-thread tasks of 50 ms or more that overlap the \
-click: empty means no such task ran, not that no script ran.
+Lab clicks (inp.lab.*) were each made once in this run, on the loaded page: the control, its \
+INP, its three parts and the scripts that ran are observed; that they explain the field INP is \
+suspected. A click with an error measured nothing. scripts_ms counts only main-thread tasks of 50 \
+ms or more that overlap the click: empty means no such task ran, not that no script ran. When the \
+slowest click was over {SLOW_INP_MS} ms, the baseline (baseline.inp) and each test repeat it, \
+and click_page says whether the page after the click stayed intact. If no click was over \
+{SLOW_INP_MS} ms, INP was not tested: say so and name the clicks tried.
+Layout shifts (trace.layout_shifts, shift.*) come from the lab load named in load: a baseline-* \
+file is the baseline load that shifted most, one of the loads the tests compare with; trace-* is \
+the main trace, which the other trace.* items come from. Which elements moved, and what the frames \
+before and after show changed, are observed. What ran just before a shift is suspected until a \
+test that blocks it changes CLS. Its scripts_ms is each script's main-thread ms in the tasks, of \
+any length, that overlap the time from the before frame to the shift: how much ran, not how long \
+before the shift. Every element a shift lists was moved by something else, and what caused the \
+shift is usually not in the list. Their boxes are cut to the screen, so came_into_view, \
+left_view and visible_size_changed can be an element pushed into or out of view, not one \
+inserted, removed or resized. Take the cause from what the frames before and after show \
+changed: an element inserted, removed or resized before the moved ones, a web font, a late \
+stylesheet or an animation; when neither the frames nor a test show it, say it is unknown. The \
+docs give reserved space (width and height, aspect-ratio, min-height, a placeholder) for content \
+that loads late or is inserted, and no fix for an element that kept its size and was only pushed.
 Sections (section.*) say where on the page an element from the evidence is. In every finding \
 about an element, name its section in plain words and cite the section id.
 Labels:
 {LABELS}
 Rules: cite ids exactly as given, at least one per finding; never mix field and lab numbers in \
-one claim; name a framework only if an evidence item shows it; a test whose page is null was not \
-checked, so it can't show the page stayed intact."""
+one claim; name a framework only if an evidence item shows it; a test whose page or click_page \
+is null was not checked, so it can't show the page stayed intact."""
 
 
 def gate_line(cwv: CwvCheck) -> str:
@@ -105,9 +127,11 @@ def format_evidence(state: InvestigationState) -> str:
 def short_suspect(item: EvidenceItem) -> str:
     # totals only: the file list comes from get_details when the model asks for it
     d = item.data
+    shift = f"{d['ms_before_shift']} ms just before a shift, " if "cls" in d["metrics"] else ""
+    click = f"{d['click_ms']} ms in the slowest click, " if "inp" in d["metrics"] else ""
     return (f"{item.id}: {d['party']} party, metrics {d['metrics']}, "
             f"main thread {d['trace_ms']} ms ({d['trace_ms_before_lcp']} ms before LCP), "
-            f"{len(d['files'])} files, "
+            f"{shift}{click}{len(d['files'])} files, "
             f"evidence {d['evidence_ids']}")
 
 
@@ -117,9 +141,11 @@ def investigate_context(state: InvestigationState) -> HumanMessage:
     baseline = [i.model_dump_json() for i in items if i.source == "baseline"]
     others = [i.id for i in items if i.source not in ("suspects", "baseline")]
     lcp_element = [i.model_dump_json() for i in items if i.id in LCP_ELEMENT]
+    # what moved, what the frames show and what ran before: where a CLS investigation starts
+    shifts = [i.model_dump_json() for i in items if i.source == "shift"]
+    # the click every INP test repeats: where an INP investigation starts
+    click = slowest_click(items) if any(i.id == "baseline.inp" for i in items) else None
     findings = state["comparison"].findings
-    minutes_left = settings.max_minutes - \
-        (time.time() - state["started_at"]) / 60
     # one part per source of context: a new part can be added without touching the others
     parts = [
         f"Page: {state['url']} on {state['device']}.",
@@ -129,24 +155,32 @@ def investigate_context(state: InvestigationState) -> HumanMessage:
         + ("\n".join(f.model_dump_json()
            for f in findings) or "no failing metric found"),
         "The LCP element:\n" + "\n".join(lcp_element) if lcp_element else "",
-        "Suspects, most main-thread time first:\n" +
+        "The top layout shifts, worst first:\n" + "\n".join(shifts) if shifts else "",
+        "The slowest click, which every test repeats:\n" + click.model_dump_json()
+        if click else "",
+        "Suspects, most time in the slowest click first, then most main-thread time:\n" +
         ("\n".join(suspects) or "none"),
         "Baseline, the unchanged page:\n" +
         ("\n".join(baseline) or "none: no test can be judged"),
         "Other evidence ids (get_details for any): " + ", ".join(others),
-        f"Left: {settings.max_tests - state['tests_run']} tests, "
-        f"{max(0, round(minutes_left))} minutes.",
+        left_line(state["tests_run"], state["started_at"]),
     ]
     content = [{"type": "text", "text": "\n\n".join(p for p in parts if p)}]
-    shot = baseline_shot(state)
-    if shot:
-        content += [{"type": "text",
-                     "text": "Baseline screenshot:"}, image_block(shot)]
+    for label, click_shot in (("Baseline screenshot:", False),
+                              ("Baseline screenshot after the click:", True)):
+        shot = baseline_shot(state, click_shot)
+        if shot:
+            content += [{"type": "text", "text": label}, image_block(shot)]
     return HumanMessage(content)
 
 
-def baseline_shot(state: InvestigationState) -> Path | None:
-    shot = saved_shot(state["run_dir"], f"baseline-{state['device']}.json")
+def left_line(tests_run: int, started_at: float) -> str:
+    minutes_left = settings.max_minutes - (time.time() - started_at) / 60
+    return f"Left: {settings.max_tests - tests_run} tests, {max(0, round(minutes_left))} minutes."
+
+
+def baseline_shot(state: InvestigationState, click: bool = False) -> Path | None:
+    shot = saved_shot(state["run_dir"], f"baseline-{state['device']}.json", click)
     return shot if shot and shot.exists() else None
 
 

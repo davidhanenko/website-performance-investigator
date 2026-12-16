@@ -1,6 +1,7 @@
 # src/wpi/evidence/trace_metrics.py
 import gzip
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,15 +19,11 @@ NEEDED = {
     "ResourceSendRequest", "ResourceReceiveResponse", "ResourceFinish",
     "TimerInstall", "navigationStart",
     "largestContentfulPaint::Candidate", "largestContentfulPaint::Invalidate",
-    "EventTiming",
+    "EventTiming", "LayoutShift",
 }
 
 
-# Reads the trace events from a gzipped trace file and returns them
-# along with the trace end timestamp.
-def read_events(trace_file: Path) -> tuple[dict[str, list[dict]], float]:
-    events = defaultdict(list)
-    trace_end = 0
+def stream_events(trace_file: Path) -> Iterator[dict]:
     with gzip.open(trace_file, "rb") as f:
         # stream the events: a heavy page's trace is hundreds of MB unpacked
         for e in ijson.items(f, "traceEvents.item"):
@@ -34,13 +31,23 @@ def read_events(trace_file: Path) -> tuple[dict[str, list[dict]], float]:
             for key in ("ts", "dur"):
                 if key in e:
                     e[key] = float(e[key])
-            trace_end = max(trace_end, e.get("ts", 0) + e.get("dur", 0))
-            name = e.get("name")
-            if name == "RunTask" and e.get("dur", 0) < LONG_TASK_US:
-                continue
-            # work events nest inside tasks only as complete (X) events
-            if name in GROUPS and e.get("ph") == "X" or name in NEEDED:
-                events[name].append(e)
+            # a generator: each pass over the file keeps only the events it needs
+            yield e
+
+
+# Reads the trace events from a gzipped trace file and returns them
+# along with the trace end timestamp.
+def read_events(trace_file: Path) -> tuple[dict[str, list[dict]], float]:
+    events = defaultdict(list)
+    trace_end = 0
+    for e in stream_events(trace_file):
+        trace_end = max(trace_end, e.get("ts", 0) + e.get("dur", 0))
+        name = e.get("name")
+        if name == "RunTask" and e.get("dur", 0) < LONG_TASK_US:
+            continue
+        # work events nest inside tasks only as complete (X) events
+        if name in GROUPS and e.get("ph") == "X" or name in NEEDED:
+            events[name].append(e)
     return events, trace_end
 
 

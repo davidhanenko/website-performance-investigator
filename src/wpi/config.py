@@ -1,4 +1,5 @@
 from dotenv import load_dotenv
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 load_dotenv()
@@ -12,6 +13,8 @@ class Settings(BaseSettings):
     naming_model: str = "anthropic:claude-haiku-5-5"
     naming_effort: str = "low"
     psi_api_key: str | None = None
+    # longest one model call waits for its answer before the client retries it (twice)
+    model_timeout_s: float = Field(120, gt=0)
 
     # longest one Chrome load may take before it counts as failed
     load_limit_s: int = 180

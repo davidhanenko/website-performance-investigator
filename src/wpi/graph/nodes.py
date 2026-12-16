@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 import httpx
+from langchain_core.exceptions import ModelError
 from langchain_core.messages import SystemMessage, ToolMessage
 
 from wpi.config import settings
@@ -12,19 +13,28 @@ from wpi.evidence.crux import fetch_cwv, judge
 from wpi.evidence.elements import Section, element_refs, find_sections, section_item
 from wpi.evidence.experiments import Experiment, experiment_item
 from wpi.evidence.findings import Finding
-from wpi.evidence.interactions import Interaction, interaction_item, measure_interactions
+from wpi.evidence.interactions import (
+    Control,
+    Interaction,
+    interaction_item,
+    measure_interactions,
+)
 from wpi.evidence.loads import (
+    LOAD_METRICS,
     METRICS,
     NO_OP,
     Baseline,
     baseline_items,
     baseline_notes,
     load_pages,
+    slowest_click,
     summarize,
+    worst_load,
 )
 from wpi.evidence.models import CwvCheck, Device, EvidenceItem
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
+from wpi.evidence.shifts import Shift, find_shifts, saved_layout_shifts, shift_item
 from wpi.evidence.source import page_html
 from wpi.evidence.suspects import suspect_groups
 from wpi.evidence.trace import record_trace, trace_path
@@ -45,7 +55,7 @@ from wpi.graph.schemas import Comparison, Report
 from wpi.graph.state import InvestigationState
 from wpi.graph.tools import TOOLS
 from wpi.llm import get_model
-from wpi.runs import create_run_file, read_jsonl, save_json
+from wpi.runs import append_jsonl, create_run_file, read_jsonl, save_json
 
 
 def log(node: str, event: str) -> None:
@@ -142,7 +152,7 @@ async def collect_trace(state: InvestigationState) -> dict:
     log("collect_trace", f"done, {len(items)} items")
     return {"items": items, "notes": notes, "html": page_html(raw["dom"])}
 
-
+# Determine the next route in the investigation based on the current state
 async def compare(state: InvestigationState) -> dict:
     log("compare", "start")
     model = get_model().with_structured_output(Comparison, method="json_schema")
@@ -166,14 +176,23 @@ def failing(state: InvestigationState) -> set[str]:
 
 
 def loop_metrics(state: InvestigationState) -> set[str]:
-    # block-and-reload tests measure load LCP and TBT only; TBT fails only in the lab, so it
+    # block-and-reload tests measure load LCP, TBT and CLS; TBT fails only in the lab, so it
     # gets here only when there is no real-user verdict
-    return failing(state) & set(METRICS)
+    metrics = failing(state) & set(METRICS)
+    # INP is tested by repeating the slowest lab click: with no slow click there is nothing to lower
+    if not slowest_click(state.get("items", [])):
+        metrics.discard("inp")
+    return metrics
 
 
 def route_to_loop(state: InvestigationState) -> str:
     # no test can measure the failing metric: the report says so instead of testing another one
-    return "build_suspects" if loop_metrics(state) else "sections"
+    return "baseline" if loop_metrics(state) else "sections"
+
+
+def route_after_baseline(state: InvestigationState) -> str:
+    # CLS: read how and why the baseline loads shifted before testing what ran before the shifts
+    return "shifts" if "cls" in failing(state) else "build_suspects"
 
 
 def route_after_compare(state: InvestigationState) -> str:
@@ -198,6 +217,36 @@ async def interactions(state: InvestigationState) -> dict:
 def load_interactions(state: InvestigationState) -> dict:
     found = read_jsonl(state["run_dir"], f"interactions-{state['device']}.jsonl", Interaction)
     return {"items": [interaction_item(i) for i in found]}
+
+
+async def shifts(state: InvestigationState) -> dict:
+    log("shifts", "start")
+    run_dir, device = state["run_dir"], state["device"]
+    try:
+        # the baseline load that shifted most, or the main trace when no baseline load has a CLS
+        worst = await asyncio.to_thread(worst_load, run_dir, device)
+        item, found = await find_shifts(worst or trace_path(run_dir, device), run_dir, device)
+    # no single source can stop the run: the report says the shifts weren't read
+    except Exception as e:
+        log("shifts", f"failed: {type(e).__name__}")
+        return {"notes": [f"Layout shifts: not read ({type(e).__name__})"]}
+    for s in found:
+        append_jsonl(run_dir, f"shifts-{device}.jsonl", s)
+        log("shifts", f"{s.id} at {s.time_ms} ms, score {s.score}: {s.changed or s.error}")
+    # written last, even when nothing shifted: it tells a replay the step finished
+    create_run_file(run_dir, f"layout-shifts-{device}.json", item.model_dump())
+    log("shifts", f"done, {len(found)} shifts from {item.data['load']}")
+    return {"items": [item, *(shift_item(s) for s in found)]}
+
+
+async def load_shifts(state: InvestigationState) -> dict:
+    run_dir, device = state["run_dir"], state["device"]
+    path = run_dir / f"layout-shifts-{device}.json"
+    # runs saved before this step existed: read their trace now, which saves both files
+    if not path.exists():
+        return await shifts(state)
+    found = read_jsonl(run_dir, f"shifts-{device}.jsonl", Shift)
+    return {"items": [saved_layout_shifts(path.read_text()), *(shift_item(s) for s in found)]}
 
 
 async def sections(state: InvestigationState) -> dict:
@@ -234,14 +283,22 @@ def build_suspects(state: InvestigationState) -> dict:
     return {"items": suspects}
 
 # Build the baseline for the investigation based on load metrics and screenshots
-
-
 async def baseline(state: InvestigationState) -> dict:
     log("baseline", "start")
     device = state["device"]
-    loads, shot = await load_pages(state["url"], device, [NO_OP], settings.baseline_loads,
-                                   state["run_dir"] / "loads", f"baseline-{device}")
-    result = summarize(loads, shot)
+    metrics = loop_metrics(state)
+    out_dir, name = state["run_dir"] / "loads", f"baseline-{device}"
+    loads, shot, click_loads, click_shot = [], None, [], None
+    # plain loads for LCP, TBT and CLS, click loads for INP: a click never changes a load's numbers
+    if metrics & set(LOAD_METRICS):
+        loads, shot = await load_pages(state["url"], device, [NO_OP], settings.baseline_loads,
+                                       out_dir, name)
+    if "inp" in metrics:
+        control = Control.model_validate(slowest_click(state["items"]).data)
+        click_loads, click_shot = await load_pages(state["url"], device, [NO_OP],
+                                                   settings.baseline_loads, out_dir,
+                                                   f"{name}-click", click=control)
+    result = summarize(loads, shot, click_loads, click_shot)
     save_json(state["run_dir"], f"baseline-{device}.json", result)
     notes = baseline_notes(result)
     log("baseline",
@@ -252,12 +309,19 @@ async def baseline(state: InvestigationState) -> dict:
 async def investigate(state: InvestigationState) -> dict:
     # one tool call per turn: the limits are checked before every test
     model = get_model().bind_tools(TOOLS, parallel_tool_calls=False)
-    # the system prompt and the context are rebuilt each turn; only the turns are kept in state
-    reply = await model.ainvoke([SystemMessage(INVESTIGATE_SYSTEM), investigate_context(state),
-                                 *state["messages"]])
+    # the context is built once: the API refuses a thinking block whose earlier turns changed
+    new = [] if state["messages"] else [investigate_context(state)]
+    try:
+        reply = await model.ainvoke([SystemMessage(INVESTIGATE_SYSTEM), *state["messages"], *new])
+    except ModelError as e:
+        # the client already retried it: a call that still fails ends the investigation, not the run
+        if not e.is_retryable:
+            raise
+        log("investigate", f"failed: {type(e).__name__}")
+        return {"stopped": [f"the model call failed after its retries ({type(e).__name__})"]}
     calls = [c["name"] for c in reply.tool_calls]
     log("investigate", f"calls {calls}" if calls else "done")
-    return {"messages": [reply]}
+    return {"messages": [*new, reply]}
 
 
 def limit_hit(state: InvestigationState) -> str | None:
@@ -269,6 +333,9 @@ def limit_hit(state: InvestigationState) -> str | None:
 
 
 def route_investigate(state: InvestigationState) -> str:
+    # a failed model call left no reply to route on
+    if state["stopped"]:
+        return "cut_short"
     calls = state["messages"][-1].tool_calls
     hit = limit_hit(state)
     if not calls:
@@ -281,14 +348,16 @@ def route_investigate(state: InvestigationState) -> str:
 
 
 def cut_short(state: InvestigationState) -> dict:
-    reason = limit_hit(state)
+    reason = state["stopped"][-1] if state["stopped"] else limit_hit(state)
     log("cut_short", reason)
     note = f"Investigation: cut short, {reason}"
     # saved so a replay of this run reports it too
     (state["run_dir"] / f"cut-short-{state['device']}.txt").write_text(note)
+    # a failed model call leaves no tool call open; a limit can
+    calls = [] if state["stopped"] else state["messages"][-1].tool_calls
     # every tool call needs an answer, or the saved conversation can't be sent to the model again
     refused = [ToolMessage(f"not run: {reason}", tool_call_id=c["id"], status="error")
-               for c in state["messages"][-1].tool_calls]
+               for c in calls]
     return {"messages": refused, "notes": [note]}
 
 
