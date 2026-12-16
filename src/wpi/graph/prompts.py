@@ -51,12 +51,8 @@ How to test:
 files, scripts that run before it).
 - For CLS, start from the layout shifts (shift.*): what moved, what changed on screen and what \
 ran just before each. Block what ran before the worst shift (shift.1) first.
-- Test a suspect group before its single files. A group that showed an effect is not yet the \
-cause when it has more than one file: split it before you stop. First block alone its file with \
-the most time tied to the failing metric (get_details lists each file's times; for CLS, \
-ms_before_shift). If the effect stays, that file is the cause; if not, block half of the other \
-files and keep halving the half that keeps the effect. To block single files, pass their URLs \
-in urls.
+- Test a suspect group before its single files. Split a group only after it showed an effect; \
+to block single files, pass their URLs in urls.
 - One change per test: one group, or files from one group.
 - Each test lists every load next to the unchanged page's loads. Decide whether a change is \
 real by comparing it with how much the unchanged page varies from load to load, and say why. \
@@ -64,9 +60,8 @@ One or two loads say little.
 - Each test says whether the page stayed intact or broke, judged from its screenshot against \
 the unchanged page. If the page broke, the test failed and its speed-up is not a win. Say what \
 disappeared.
-- Stop when one file, or the smallest set of files that keeps the effect, is found, or the \
-suspects run out. Tests and minutes are limited: once a limit is reached, only record_finding \
-still runs, so record what you learned, name the files a split left untested, and stop.
+- Stop when the cause is clear or the suspects run out. Tests and minutes are limited: once a \
+limit is reached, only record_finding still runs, so record what you learned and stop.
 
 Evidence rules:
 - Cite evidence ids exactly as given. Test results get ids exp.1, exp.2, ...
@@ -98,9 +93,9 @@ shift is usually not in the list. Their boxes are cut to the screen, so came_int
 left_view and visible_size_changed can be an element pushed into or out of view, not one \
 inserted, removed or resized. Take the cause from what the frames before and after show \
 changed: an element inserted, removed or resized before the moved ones, a web font, a late \
-stylesheet or an animation; when the frames don't show it, say it is unknown. Reserved space \
-(width and height, aspect-ratio, min-height, a placeholder) is the fix for content that loads \
-late or is inserted: recommend it only for that content, never for an element a shift lists.
+stylesheet or an animation; when neither the frames nor a test show it, say it is unknown. The \
+docs give reserved space (width and height, aspect-ratio, min-height, a placeholder) for content \
+that loads late or is inserted, and no fix for an element that kept its size and was only pushed.
 Sections (section.*) say where on the page an element from the evidence is. In every finding \
 about an element, name its section in plain words and cite the section id.
 Labels:

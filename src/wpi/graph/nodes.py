@@ -6,12 +6,12 @@ from pathlib import Path
 
 import httpx
 from langchain_core.exceptions import ModelError
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import SystemMessage, ToolMessage
 
 from wpi.config import settings
 from wpi.evidence.crux import fetch_cwv, judge
 from wpi.evidence.elements import Section, element_refs, find_sections, section_item
-from wpi.evidence.experiments import Experiment, experiment_item, unsplit
+from wpi.evidence.experiments import Experiment, experiment_item
 from wpi.evidence.findings import Finding
 from wpi.evidence.interactions import Interaction, interaction_item, measure_interactions
 from wpi.evidence.loads import (
@@ -319,25 +319,11 @@ def route_investigate(state: InvestigationState) -> str:
     hit = limit_hit(state)
     if not calls:
         # stopping after a limit still counts as cut short: more tests might have changed the answer
-        if hit:
-            return "cut_short"
-        # a group test that was never split can't name the file behind it: ask once first
-        return "ask_split" if unsplit(state["items"], state["split_asked"]) else "sections"
+        return "cut_short" if hit else "sections"
     # past a limit only findings still go through: what was learned so far is kept
     if hit and any(c["name"] != "record_finding" for c in calls):
         return "cut_short"
     return "tools"
-
-
-def ask_split(state: InvestigationState) -> dict:
-    left = unsplit(state["items"], state["split_asked"])
-    tests = "; ".join(f"{t} blocked {g} ({n} files) together" for t, g, n in left)
-    log("ask_split", tests)
-    # the model still decides: a test that showed no effect needs no split
-    text = (f"Before you stop: {tests}, and no later test blocked any of its files on its own. "
-            "If such a test showed an effect, split its group to find the file behind it. "
-            "If it showed none, record that and stop.")
-    return {"messages": [HumanMessage(text)], "split_asked": [t for t, _, _ in left]}
 
 
 def cut_short(state: InvestigationState) -> dict:

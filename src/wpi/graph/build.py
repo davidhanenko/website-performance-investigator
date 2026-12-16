@@ -2,7 +2,6 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from wpi.graph.nodes import (
-    ask_split,
     baseline,
     build_suspects,
     check_cwv,
@@ -94,12 +93,9 @@ def add_investigator(graph: StateGraph, after: str) -> None:
     # a tool that raises becomes an error message the model can act on, not a crashed run
     graph.add_node("tools", ToolNode(TOOLS, handle_tool_errors=True))
     graph.add_node("cut_short", cut_short)
-    graph.add_node("ask_split", ask_split)
     graph.add_edge(after, "investigate")
-    # the loop: a tool call goes to tools and back, an answer ends, a test past a limit cuts short,
-    # and an answer that left a group test unsplit is asked once to split it
+    # the loop: a tool call goes to tools and back, an answer ends, a test past a limit cuts short
     graph.add_conditional_edges("investigate", route_investigate, [
-                                "tools", "cut_short", "ask_split", "sections"])
+                                "tools", "cut_short", "sections"])
     graph.add_edge("tools", "investigate")
-    graph.add_edge("ask_split", "investigate")
     graph.add_edge("cut_short", "sections")

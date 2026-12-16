@@ -8,7 +8,6 @@ from wpi.config import settings
 from wpi.evidence.loads import METRICS, Baseline, Load, Mock, load_pages, saved_shot, summarize
 from wpi.evidence.models import Device, EvidenceItem
 from wpi.evidence.page_check import PageCheck, judge_page
-from wpi.evidence.suspects import exact_pattern, file_pattern
 from wpi.runs import append_jsonl
 
 # one browser at a time: two tests loading together would slow each other down
@@ -61,26 +60,6 @@ def resolve_targets(targets: list[str], items: list[EvidenceItem]) -> list[str]:
         else:
             raise ValueError(f"not a suspect id or an absolute URL pattern: {target}")
     return list(dict.fromkeys(patterns))
-
-
-def unsplit(items: list[EvidenceItem], asked: list[str]) -> list[tuple[str, str, int]]:
-    by_id = {i.id: i for i in items}
-    tests = [i for i in items if i.source == "experiment"]
-    left = []
-    for n, test in enumerate(tests):
-        for target in test.data["targets"]:
-            group = by_id.get(target)
-            if group is None or group.source != "suspects" or len(group.data["files"]) < 2:
-                continue
-            # a file can be named as written, as its group pattern, or as its exact pattern
-            names = {p for f in group.data["files"]
-                     for p in (f["url"], file_pattern(f["url"]), exact_pattern(f["url"]))}
-            # split: a later test blocks some of the group's files without the whole group
-            split = any(target not in t.data["targets"] and names & set(t.data["targets"])
-                        for t in tests[n + 1:])
-            if not split and test.id not in asked:
-                left.append((test.id, target, len(group.data["files"])))
-    return left
 
 
 def changes(base: dict[str, dict], result: Baseline) -> list[Change]:
