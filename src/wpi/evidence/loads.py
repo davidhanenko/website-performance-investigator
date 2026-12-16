@@ -5,15 +5,20 @@ from statistics import median
 from pydantic import AliasChoices, BaseModel, Field
 
 from wpi.config import settings
+from wpi.evidence.interactions import NAVIGATED, Control, click_once, lab_inp
 from wpi.evidence.models import Device, EvidenceItem
 from wpi.evidence.shifts import cls_value
 from wpi.evidence.trace import call_text, open_page, trace_load
 from wpi.evidence.trace_metrics import read_tbt, read_trace
 from wpi.evidence.trace_tasks import lcp_time, time_origin
 
-METRICS = ("lcp", "tbt", "cls")
+# measured by plain loads; INP by click loads, which repeat the slowest lab click
+LOAD_METRICS = ("lcp", "tbt", "cls")
+METRICS = (*LOAD_METRICS, "inp")
 # each metric's field in Load: CLS has no unit
-LOAD_FIELDS = {"lcp": "lcp_ms", "tbt": "tbt_ms", "cls": "cls"}
+LOAD_FIELDS = {"lcp": "lcp_ms", "tbt": "tbt_ms", "cls": "cls", "inp": "inp_ms"}
+# a lab click over this is slow (web.dev's "good" line): only then can a test lower INP
+SLOW_INP_MS = 200
 
 
 class Mock(BaseModel):
@@ -35,6 +40,7 @@ class Load(BaseModel):
     # "tti" or "trace_end": how far TBT was counted in this load
     tbt_end: str | None = None
     cls: float | None = None
+    inp_ms: int | None = None
     error: str | None = None
 
 
@@ -50,6 +56,16 @@ class Baseline(BaseModel):
     loads: list[Load]
     metrics: dict[str, Spread]
     screenshot: str | None
+    # kept apart from loads: a click trace has no load in it
+    click_loads: list[Load] = []
+    # taken after the click, so it shows what the click opened
+    click_screenshot: str | None = None
+
+
+def slowest_click(items: list[EvidenceItem]) -> EvidenceItem | None:
+    clicks = [i for i in items if i.source == "interaction" and not i.data.get("error")
+              and (i.data.get("inp_ms") or 0) > SLOW_INP_MS]
+    return max(clicks, key=lambda i: i.data["inp_ms"], default=None)
 
 
 def load_metrics(trace_file: Path) -> dict:
@@ -68,27 +84,49 @@ def load_metrics(trace_file: Path) -> dict:
     }
 
 
+async def set_mocks(session, page: int, mocks: list[Mock]) -> None:
+    # mocks can't change while a trace records: set them before it starts
+    for mock in mocks:
+        await call_text(session, "mock_network", {"pageId": page, **mock.model_dump()})
+
+
+async def take_shot(session, page: int, screenshot: Path | None) -> bool:
+    if not screenshot:
+        return False
+    # a failed screenshot loses the picture, not the load's numbers
+    try:
+        await call_text(session, "take_screenshot", {
+            "pageId": page, "filePath": str(screenshot),
+        })
+    except RuntimeError:
+        return False
+    return True
+
+
 async def load_once(url: str, device: Device, mocks: list[Mock], trace_file: Path,
                     screenshot: Path | None) -> bool:
     async with open_page(device, trace_file.parent) as (session, page):
-        # mocks can't change while a trace records: set them before it starts
-        for mock in mocks:
-            await call_text(session, "mock_network", {"pageId": page, **mock.model_dump()})
+        await set_mocks(session, page, mocks)
         await trace_load(session, page, url, trace_file)
-        if not screenshot:
-            return False
-        # a failed screenshot loses the picture, not the load's numbers
-        try:
-            await call_text(session, "take_screenshot", {
-                "pageId": page, "filePath": str(screenshot),
-            })
-        except RuntimeError:
-            return False
-        return True
+        return await take_shot(session, page, screenshot)
 
 
-async def load_pages(url: str, device: Device, mocks: list[Mock], n: int,
-                     out_dir: Path, name: str) -> tuple[list[Load], Path | None]:
+async def click_load_once(url: str, device: Device, mocks: list[Mock], control: Control,
+                          trace_file: Path, screenshot: Path | None) -> tuple[int, bool]:
+    async with open_page(device, trace_file.parent) as (session, page):
+        await set_mocks(session, page, mocks)
+        # the same click as in the interactions step: on the loaded page, traced
+        click, summary, _ = await click_once(session, page, url, control, trace_file)
+        if NAVIGATED in click:
+            raise RuntimeError("the click opened another page")
+        inp = lab_inp(summary)
+        if inp is None:
+            raise RuntimeError("no interaction in the click's trace")
+        return inp, await take_shot(session, page, screenshot)
+
+
+async def load_pages(url: str, device: Device, mocks: list[Mock], n: int, out_dir: Path,
+                     name: str, click: Control | None = None) -> tuple[list[Load], Path | None]:
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     loads, shot = [], None
@@ -99,8 +137,13 @@ async def load_pages(url: str, device: Device, mocks: list[Mock], n: int,
         try:
             # a fresh browser per load: nothing cached or registered carries over
             async with asyncio.timeout(settings.load_limit_s):
-                took = await load_once(url, device, mocks, trace_file, want)
-            metrics = await asyncio.to_thread(load_metrics, trace_file)
+                if click:
+                    inp, took = await click_load_once(url, device, mocks, click, trace_file,
+                                                      want)
+                else:
+                    took = await load_once(url, device, mocks, trace_file, want)
+            metrics = ({"inp_ms": inp} if click
+                       else await asyncio.to_thread(load_metrics, trace_file))
         # one failed load is a gap in the numbers, not the end of the test
         except Exception as e:
             loads.append(Load(index=i, error=f"{type(e).__name__}: {e}"[:200]))
@@ -118,23 +161,28 @@ def spread(values: list[float]) -> Spread:
                   values=values)
 
 
-def summarize(loads: list[Load], screenshot: Path | None) -> Baseline:
+def summarize(loads: list[Load], screenshot: Path | None, click_loads: list[Load] = (),
+              click_screenshot: Path | None = None) -> Baseline:
     metrics = {}
     for m in METRICS:
-        values = [v for load in loads if (
+        # a plain load has no INP and a click load no LCP, TBT or CLS: each skips the other
+        values = [v for load in [*loads, *click_loads] if (
             v := getattr(load, LOAD_FIELDS[m])) is not None]
         if values:
             metrics[m] = spread(values)
     return Baseline(loads=loads, metrics=metrics,
-                    screenshot=screenshot.name if screenshot else None)
+                    screenshot=screenshot.name if screenshot else None,
+                    click_loads=list(click_loads),
+                    click_screenshot=click_screenshot.name if click_screenshot else None)
 
 
-def saved_shot(run_dir: Path, name: str) -> Path | None:
+def saved_shot(run_dir: Path, name: str, click: bool = False) -> Path | None:
     # the screenshot of a saved set of loads, e.g. baseline-mobile.json
     path = run_dir / name
     if not path.exists():
         return None
-    shot = Baseline.model_validate_json(path.read_text()).screenshot
+    saved = Baseline.model_validate_json(path.read_text())
+    shot = saved.click_screenshot if click else saved.screenshot
     return run_dir / "loads" / shot if shot else None
 
 
@@ -160,15 +208,16 @@ def worst_load(run_dir: Path, device: Device) -> Path | None:
     return load_dir / max(scored, key=lambda s: s[0])[1]
 
 
-def failed_loads(baseline: Baseline) -> int:
-    return sum(load.error is not None for load in baseline.loads)
+def failed_loads(loads: list[Load]) -> int:
+    return sum(load.error is not None for load in loads)
 
 
 def baseline_items(baseline: Baseline) -> list[EvidenceItem]:
     items = []
     for m, s in baseline.metrics.items():
+        loads = baseline.click_loads if m == "inp" else baseline.loads
         data = {"median": s.median, "noise": s.noise, "values": s.values,
-                "loads": len(s.values), "failed_loads": failed_loads(baseline)}
+                "loads": len(s.values), "failed_loads": failed_loads(loads)}
         if m == "tbt":
             # without a quiet window TBT runs to the trace's end: say how often that happened
             data["to_trace_end"] = sum(
@@ -179,5 +228,8 @@ def baseline_items(baseline: Baseline) -> list[EvidenceItem]:
 
 
 def baseline_notes(baseline: Baseline) -> list[str]:
-    failed = failed_loads(baseline)
-    return [f"Baseline: {failed} of {len(baseline.loads)} loads failed"] if failed else []
+    notes = []
+    for kind, loads in (("loads", baseline.loads), ("click loads", baseline.click_loads)):
+        if failed := failed_loads(loads):
+            notes.append(f"Baseline: {failed} of {len(loads)} {kind} failed")
+    return notes

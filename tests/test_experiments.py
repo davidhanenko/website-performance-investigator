@@ -165,7 +165,7 @@ def with_screenshots(tmp_path, monkeypatch, judge):
 
 
 def test_a_broken_page_is_marked_in_the_record(tmp_path, monkeypatch):
-    async def broke(reference, test):
+    async def broke(reference, test, clicked=None):
         assert (reference.name, test.name) == ("baseline-mobile.png", "exp-1-mobile.png")
         return PageCheck(page="broke", changed="the main content is gone")
 
@@ -176,7 +176,7 @@ def test_a_broken_page_is_marked_in_the_record(tmp_path, monkeypatch):
 
 
 def test_a_failed_page_check_keeps_the_numbers_and_the_reason(tmp_path, monkeypatch):
-    async def fails(reference, test):
+    async def fails(reference, test, clicked=None):
         raise RuntimeError("model not found")
 
     exp = with_screenshots(tmp_path, monkeypatch, fails)

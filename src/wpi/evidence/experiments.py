@@ -5,7 +5,18 @@ from typing import Literal
 from pydantic import AliasChoices, BaseModel, Field
 
 from wpi.config import settings
-from wpi.evidence.loads import METRICS, Baseline, Load, Mock, load_pages, saved_shot, summarize
+from wpi.evidence.interactions import Control
+from wpi.evidence.loads import (
+    LOAD_METRICS,
+    METRICS,
+    Baseline,
+    Load,
+    Mock,
+    load_pages,
+    saved_shot,
+    slowest_click,
+    summarize,
+)
 from wpi.evidence.models import Device, EvidenceItem
 from wpi.evidence.page_check import PageCheck, judge_page
 from wpi.runs import append_jsonl
@@ -44,6 +55,11 @@ class Experiment(BaseModel):
     # the screenshot judged against the baseline's; None with the reason in page_note
     page: PageCheck | None = None
     page_note: str | None = None
+    # INP: the baseline's click repeated with the same blocks, judged after the click
+    click_loads: list[Load] = []
+    click_screenshot: str | None = None
+    click_page: PageCheck | None = None
+    click_page_note: str | None = None
 
 
 def resolve_targets(targets: list[str], items: list[EvidenceItem]) -> list[str]:
@@ -80,12 +96,12 @@ def changes(base: dict[str, dict], result: Baseline) -> list[Change]:
     return out
 
 
-async def check_page(reference: Path | None, test: Path | None
+async def check_page(reference: Path | None, test: Path | None, clicked: str | None = None
                      ) -> tuple[PageCheck | None, str | None]:
     if not (reference and test and reference.exists() and test.exists()):
         return None, "no screenshot pair to compare"
     try:
-        return await judge_page(reference, test), None
+        return await judge_page(reference, test, clicked), None
     # a failed check loses the verdict, not the test's numbers; the reason is kept
     except Exception as e:
         return None, f"check failed: {type(e).__name__}: {e}"[:200]
@@ -107,36 +123,62 @@ async def run_experiment(url: str, device: Device, run_dir: Path, items: list[Ev
     if not base:
         raise ValueError("no baseline to compare with")
     mocks = [Mock(route=p) for p in patterns]
+    # the same kinds of loads as the baseline: plain loads for LCP, TBT and CLS, click loads
+    # for INP
+    plain = any(m in base for m in LOAD_METRICS)
+    clicked = slowest_click(items) if "inp" in base else None
+    saved = f"baseline-{device}.json"
     async with ONE_AT_A_TIME:
         exp_id = next_id(run_dir, device)
+        name = f"{exp_id.replace('.', '-')}-{device}"
+        exp = Experiment(id=exp_id, targets=targets, patterns=patterns, why=why, loads=[],
+                         changes=[], screenshot=None)
+        shot = click_shot = None
         # as many loads as the baseline: medians of equal samples compare fairly
-        loads, shot = await load_pages(url, device, mocks, settings.baseline_loads,
-                                       run_dir / "loads", f"{exp_id.replace('.', '-')}-{device}")
-        result = summarize(loads, shot)
-        page, note = await check_page(saved_shot(run_dir, f"baseline-{device}.json"), shot)
-        exp = Experiment(id=exp_id, targets=targets, patterns=patterns, why=why, loads=loads,
-                         changes=changes(base, result), screenshot=result.screenshot,
-                         page=page, page_note=note)
+        if plain:
+            exp.loads, shot = await load_pages(url, device, mocks, settings.baseline_loads,
+                                               run_dir / "loads", name)
+            exp.page, exp.page_note = await check_page(saved_shot(run_dir, saved), shot)
+        if clicked:
+            control = Control.model_validate(clicked.data)
+            exp.click_loads, click_shot = await load_pages(
+                url, device, mocks, settings.baseline_loads, run_dir / "loads",
+                f"{name}-click", click=control)
+            exp.click_page, exp.click_page_note = await check_page(
+                saved_shot(run_dir, saved, click=True), click_shot,
+                f'{control.role} "{control.name}"')
+        result = summarize(exp.loads, shot, exp.click_loads, click_shot)
+        exp.changes = changes(base, result)
+        exp.screenshot, exp.click_screenshot = result.screenshot, result.click_screenshot
         append_jsonl(run_dir, f"experiments-{device}.jsonl", exp)
-    return exp, shot
+    return exp, [s for s in (shot, click_shot) if s]
 
 
-def failed(exp: Experiment) -> int:
-    return sum(load.error is not None for load in exp.loads)
+def failed(loads: list[Load]) -> int:
+    return sum(load.error is not None for load in loads)
 
 
 def experiment_item(exp: Experiment) -> EvidenceItem:
-    return EvidenceItem(id=exp.id, source="experiment", kind="experiment", data={
+    data = {
         "action": exp.action, "targets": exp.targets, "patterns": exp.patterns,
         "changes": [c.model_dump() for c in exp.changes],
-        "loads": len(exp.loads), "failed_loads": failed(exp), "screenshot": exp.screenshot,
+        "loads": len(exp.loads), "failed_loads": failed(exp.loads), "screenshot": exp.screenshot,
         "page": exp.page.page if exp.page else None,
         "page_changed": exp.page.changed if exp.page else exp.page_note,
-    })
+    }
+    if exp.click_loads:
+        data |= {
+            "click_loads": len(exp.click_loads), "failed_click_loads": failed(exp.click_loads),
+            "click_screenshot": exp.click_screenshot,
+            "click_page": exp.click_page.page if exp.click_page else None,
+            "click_page_changed": (exp.click_page.changed if exp.click_page
+                                   else exp.click_page_note),
+        }
+    return EvidenceItem(id=exp.id, source="experiment", kind="experiment", data=data)
 
 
 def number(metric: str, value: float, sign: str = "") -> str:
-    # CLS has no unit and stays below 1: 3 decimals; LCP and TBT: whole ms
+    # CLS has no unit and stays below 1: 3 decimals; LCP, TBT and INP: whole ms
     return format(value, sign + (".3f" if metric == "cls" else ".0f"))
 
 
@@ -155,16 +197,22 @@ def change_text(c: Change) -> str:
             f"({number(m, c.delta, '+')}; {loads})")
 
 
-def page_text(exp: Experiment) -> str:
-    if exp.page is None:
-        return f"page not checked ({exp.page_note})"
-    if exp.page.page == "broke":
-        return f"page broke: {exp.page.changed}"
+def page_text(page: PageCheck | None, note: str | None) -> str:
+    if page is None:
+        return f"page not checked ({note})"
+    if page.page == "broke":
+        return f"page broke: {page.changed}"
     return "page intact"
 
 
 def summary_line(exp: Experiment) -> str:
     parts = [change_text(c) for c in exp.changes]
     measured = "; ".join(parts) or "no metric measured"
-    return (f"{exp.id} {exp.action} {', '.join(exp.targets)}: {measured}; "
-            f"{failed(exp)} of {len(exp.loads)} loads failed; {page_text(exp)}")
+    line = f"{exp.id} {exp.action} {', '.join(exp.targets)}: {measured}"
+    if exp.loads:
+        line += (f"; {failed(exp.loads)} of {len(exp.loads)} loads failed; "
+                 f"{page_text(exp.page, exp.page_note)}")
+    if exp.click_loads:
+        line += (f"; {failed(exp.click_loads)} of {len(exp.click_loads)} click loads failed; "
+                 f"after the click: {page_text(exp.click_page, exp.click_page_note)}")
+    return line

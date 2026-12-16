@@ -60,9 +60,21 @@ SHIFTS = [
 ]
 
 
-def test_inp_gets_no_script_suspects():
-    # a load test can't measure it: main-thread scripts no longer stand in for INP
-    assert suspect_groups([*ITEMS, *SHIFTS], {"inp"}, PAGE) == []
+def click(n, inp_ms, scripts_ms):
+    return EvidenceItem(id=f"inp.lab.{n}", source="interaction", kind="interaction", data={
+        "role": "button", "name": f"Menu {n}", "why": "x", "inp_ms": inp_ms,
+        "scripts_ms": scripts_ms})
+
+
+def test_inp_suspects_lead_with_the_scripts_in_the_slowest_click():
+    fast = click(1, 40, {"https://px.ads.test/b.js": 30})
+    slow = click(2, 804, {"https://kbb.test/banner.js": 57, PAGE: 470, "no script": 107})
+    groups = suspect_groups([*ITEMS, fast, slow], {"inp"}, PAGE)
+    assert ids(groups) == ["suspect.kbb.test", "suspect.ads.test", "suspect.shop.example"]
+    kbb, ads, _ = (g.data for g in groups)
+    assert (kbb["click_ms"], kbb["files"][0]["roles"]) == (57, ["script_in_click"])
+    # the load's scripts follow; a fast click adds nothing
+    assert ads["click_ms"] == 0 and all(f["roles"] == ["script"] for f in ads["files"])
 
 
 def test_cls_suspects_are_what_ran_just_before_a_shift():

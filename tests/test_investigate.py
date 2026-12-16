@@ -181,7 +181,7 @@ def route(failing, outcome="fail", compared=(), router=nodes.route_to_loop):
 def test_tests_run_only_for_a_failing_metric_a_load_can_measure():
     assert route(["lcp", "inp"]) == "baseline"
     assert route(["cls"]) == "baseline"
-    # INP alone: block-and-reload can't measure it, so the report says so
+    # INP alone with no slow lab click: no test can lower it, so the report says so
     assert route(["inp"]) == "sections"
     # no real-user verdict: lab failures from compare decide, TBT included
     assert route([], outcome="unknown", compared=["tbt"]) == "baseline"

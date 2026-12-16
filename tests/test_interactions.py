@@ -93,6 +93,17 @@ def test_the_click_window_runs_from_its_longest_event_begin_to_end():
     assert click_window(defaultdict(list)) is None
 
 
+def test_a_reused_id_closes_the_latest_open_begin():
+    events = defaultdict(list)
+    events["EventTiming"] = [
+        timing("b", "0x57", 1_617_000, type="pointerdown", interactionId=5, duration=58),
+        timing("e", "0x57", 1_675_000),
+        timing("b", "0x57", 1_903_000, type="pointerenter", interactionId=0, duration=22),
+        timing("e", "0x57", 1_925_000),
+    ]
+    assert click_window(events) == (1_617_000, 1_675_000)
+
+
 def test_only_tasks_during_the_click_count_toward_its_scripts():
     events = click_trace()
     assert script_totals(events, {(1, 1)}, *click_window(events)) == {

@@ -13,14 +13,21 @@ from wpi.evidence.crux import fetch_cwv, judge
 from wpi.evidence.elements import Section, element_refs, find_sections, section_item
 from wpi.evidence.experiments import Experiment, experiment_item
 from wpi.evidence.findings import Finding
-from wpi.evidence.interactions import Interaction, interaction_item, measure_interactions
+from wpi.evidence.interactions import (
+    Control,
+    Interaction,
+    interaction_item,
+    measure_interactions,
+)
 from wpi.evidence.loads import (
+    LOAD_METRICS,
     METRICS,
     NO_OP,
     Baseline,
     baseline_items,
     baseline_notes,
     load_pages,
+    slowest_click,
     summarize,
     worst_load,
 )
@@ -171,7 +178,11 @@ def failing(state: InvestigationState) -> set[str]:
 def loop_metrics(state: InvestigationState) -> set[str]:
     # block-and-reload tests measure load LCP, TBT and CLS; TBT fails only in the lab, so it
     # gets here only when there is no real-user verdict
-    return failing(state) & set(METRICS)
+    metrics = failing(state) & set(METRICS)
+    # INP is tested by repeating the slowest lab click: with no slow click there is nothing to lower
+    if not slowest_click(state.get("items", [])):
+        metrics.discard("inp")
+    return metrics
 
 
 def route_to_loop(state: InvestigationState) -> str:
@@ -275,9 +286,19 @@ def build_suspects(state: InvestigationState) -> dict:
 async def baseline(state: InvestigationState) -> dict:
     log("baseline", "start")
     device = state["device"]
-    loads, shot = await load_pages(state["url"], device, [NO_OP], settings.baseline_loads,
-                                   state["run_dir"] / "loads", f"baseline-{device}")
-    result = summarize(loads, shot)
+    metrics = loop_metrics(state)
+    out_dir, name = state["run_dir"] / "loads", f"baseline-{device}"
+    loads, shot, click_loads, click_shot = [], None, [], None
+    # plain loads for LCP, TBT and CLS, click loads for INP: a click never changes a load's numbers
+    if metrics & set(LOAD_METRICS):
+        loads, shot = await load_pages(state["url"], device, [NO_OP], settings.baseline_loads,
+                                       out_dir, name)
+    if "inp" in metrics:
+        control = Control.model_validate(slowest_click(state["items"]).data)
+        click_loads, click_shot = await load_pages(state["url"], device, [NO_OP],
+                                                   settings.baseline_loads, out_dir,
+                                                   f"{name}-click", click=control)
+    result = summarize(loads, shot, click_loads, click_shot)
     save_json(state["run_dir"], f"baseline-{device}.json", result)
     notes = baseline_notes(result)
     log("baseline",
@@ -288,10 +309,10 @@ async def baseline(state: InvestigationState) -> dict:
 async def investigate(state: InvestigationState) -> dict:
     # one tool call per turn: the limits are checked before every test
     model = get_model().bind_tools(TOOLS, parallel_tool_calls=False)
+    # the context is built once: the API refuses a thinking block whose earlier turns changed
+    new = [] if state["messages"] else [investigate_context(state)]
     try:
-        # the system prompt and the context are rebuilt each turn; only the turns are kept in state
-        reply = await model.ainvoke([SystemMessage(INVESTIGATE_SYSTEM),
-                                     investigate_context(state), *state["messages"]])
+        reply = await model.ainvoke([SystemMessage(INVESTIGATE_SYSTEM), *state["messages"], *new])
     except ModelError as e:
         # the client already retried it: a call that still fails ends the investigation, not the run
         if not e.is_retryable:
@@ -300,7 +321,7 @@ async def investigate(state: InvestigationState) -> dict:
         return {"stopped": [f"the model call failed after its retries ({type(e).__name__})"]}
     calls = [c["name"] for c in reply.tool_calls]
     log("investigate", f"calls {calls}" if calls else "done")
-    return {"messages": [reply]}
+    return {"messages": [*new, reply]}
 
 
 def limit_hit(state: InvestigationState) -> str | None:
