@@ -5,12 +5,12 @@ from datetime import datetime
 from pathlib import Path
 
 import httpx
-from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from wpi.config import settings
 from wpi.evidence.crux import fetch_cwv, judge
 from wpi.evidence.elements import Section, element_refs, find_sections, section_item
-from wpi.evidence.experiments import Experiment, experiment_item
+from wpi.evidence.experiments import Experiment, experiment_item, unsplit
 from wpi.evidence.findings import Finding
 from wpi.evidence.interactions import Interaction, interaction_item, measure_interactions
 from wpi.evidence.loads import (
@@ -21,10 +21,12 @@ from wpi.evidence.loads import (
     baseline_notes,
     load_pages,
     summarize,
+    worst_load,
 )
 from wpi.evidence.models import CwvCheck, Device, EvidenceItem
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
+from wpi.evidence.shifts import Shift, find_shifts, saved_layout_shifts, shift_item
 from wpi.evidence.source import page_html
 from wpi.evidence.suspects import suspect_groups
 from wpi.evidence.trace import record_trace, trace_path
@@ -45,7 +47,7 @@ from wpi.graph.schemas import Comparison, Report
 from wpi.graph.state import InvestigationState
 from wpi.graph.tools import TOOLS
 from wpi.llm import get_model
-from wpi.runs import create_run_file, read_jsonl, save_json
+from wpi.runs import append_jsonl, create_run_file, read_jsonl, save_json
 
 
 def log(node: str, event: str) -> None:
@@ -142,7 +144,7 @@ async def collect_trace(state: InvestigationState) -> dict:
     log("collect_trace", f"done, {len(items)} items")
     return {"items": items, "notes": notes, "html": page_html(raw["dom"])}
 
-
+# Determine the next route in the investigation based on the current state
 async def compare(state: InvestigationState) -> dict:
     log("compare", "start")
     model = get_model().with_structured_output(Comparison, method="json_schema")
@@ -166,14 +168,19 @@ def failing(state: InvestigationState) -> set[str]:
 
 
 def loop_metrics(state: InvestigationState) -> set[str]:
-    # block-and-reload tests measure load LCP and TBT only; TBT fails only in the lab, so it
+    # block-and-reload tests measure load LCP, TBT and CLS; TBT fails only in the lab, so it
     # gets here only when there is no real-user verdict
     return failing(state) & set(METRICS)
 
 
 def route_to_loop(state: InvestigationState) -> str:
     # no test can measure the failing metric: the report says so instead of testing another one
-    return "build_suspects" if loop_metrics(state) else "sections"
+    return "baseline" if loop_metrics(state) else "sections"
+
+
+def route_after_baseline(state: InvestigationState) -> str:
+    # CLS: read how and why the baseline loads shifted before testing what ran before the shifts
+    return "shifts" if "cls" in failing(state) else "build_suspects"
 
 
 def route_after_compare(state: InvestigationState) -> str:
@@ -198,6 +205,36 @@ async def interactions(state: InvestigationState) -> dict:
 def load_interactions(state: InvestigationState) -> dict:
     found = read_jsonl(state["run_dir"], f"interactions-{state['device']}.jsonl", Interaction)
     return {"items": [interaction_item(i) for i in found]}
+
+
+async def shifts(state: InvestigationState) -> dict:
+    log("shifts", "start")
+    run_dir, device = state["run_dir"], state["device"]
+    try:
+        # the baseline load that shifted most, or the main trace when no baseline load has a CLS
+        worst = await asyncio.to_thread(worst_load, run_dir, device)
+        item, found = await find_shifts(worst or trace_path(run_dir, device), run_dir, device)
+    # no single source can stop the run: the report says the shifts weren't read
+    except Exception as e:
+        log("shifts", f"failed: {type(e).__name__}")
+        return {"notes": [f"Layout shifts: not read ({type(e).__name__})"]}
+    for s in found:
+        append_jsonl(run_dir, f"shifts-{device}.jsonl", s)
+        log("shifts", f"{s.id} at {s.time_ms} ms, score {s.score}: {s.changed or s.error}")
+    # written last, even when nothing shifted: it tells a replay the step finished
+    create_run_file(run_dir, f"layout-shifts-{device}.json", item.model_dump())
+    log("shifts", f"done, {len(found)} shifts from {item.data['load']}")
+    return {"items": [item, *(shift_item(s) for s in found)]}
+
+
+async def load_shifts(state: InvestigationState) -> dict:
+    run_dir, device = state["run_dir"], state["device"]
+    path = run_dir / f"layout-shifts-{device}.json"
+    # runs saved before this step existed: read their trace now, which saves both files
+    if not path.exists():
+        return await shifts(state)
+    found = read_jsonl(run_dir, f"shifts-{device}.jsonl", Shift)
+    return {"items": [saved_layout_shifts(path.read_text()), *(shift_item(s) for s in found)]}
 
 
 async def sections(state: InvestigationState) -> dict:
@@ -234,8 +271,6 @@ def build_suspects(state: InvestigationState) -> dict:
     return {"items": suspects}
 
 # Build the baseline for the investigation based on load metrics and screenshots
-
-
 async def baseline(state: InvestigationState) -> dict:
     log("baseline", "start")
     device = state["device"]
@@ -273,11 +308,25 @@ def route_investigate(state: InvestigationState) -> str:
     hit = limit_hit(state)
     if not calls:
         # stopping after a limit still counts as cut short: more tests might have changed the answer
-        return "cut_short" if hit else "sections"
+        if hit:
+            return "cut_short"
+        # a group test that was never split can't name the file behind it: ask once first
+        return "ask_split" if unsplit(state["items"], state["split_asked"]) else "sections"
     # past a limit only findings still go through: what was learned so far is kept
     if hit and any(c["name"] != "record_finding" for c in calls):
         return "cut_short"
     return "tools"
+
+
+def ask_split(state: InvestigationState) -> dict:
+    left = unsplit(state["items"], state["split_asked"])
+    tests = "; ".join(f"{t} blocked {g} ({n} files) together" for t, g, n in left)
+    log("ask_split", tests)
+    # the model still decides: a test that showed no effect needs no split
+    text = (f"Before you stop: {tests}, and no later test blocked any of its files on its own. "
+            "If such a test showed an effect, split its group to find the file behind it. "
+            "If it showed none, record that and stop.")
+    return {"messages": [HumanMessage(text)], "split_asked": [t for t, _, _ in left]}
 
 
 def cut_short(state: InvestigationState) -> dict:

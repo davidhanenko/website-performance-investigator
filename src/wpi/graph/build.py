@@ -2,6 +2,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from wpi.graph.nodes import (
+    ask_split,
     baseline,
     build_suspects,
     check_cwv,
@@ -18,13 +19,16 @@ from wpi.graph.nodes import (
     load_investigation,
     load_psi,
     load_sections,
+    load_shifts,
     load_trace,
     pass_report,
+    route_after_baseline,
     route_after_compare,
     route_gate,
     route_investigate,
     route_to_loop,
     sections,
+    shifts,
     write_report,
 )
 from wpi.graph.state import InvestigationState
@@ -40,7 +44,9 @@ def build_graph(replay: bool):
     graph.add_node('collect_psi', load_psi if replay else collect_psi)
     graph.add_node('collect_trace', load_trace if replay else collect_trace)
     graph.add_node('compare', load_compare if replay else compare)
-    graph.add_node('interactions', load_interactions if replay else interactions)
+    graph.add_node(
+        'interactions', load_interactions if replay else interactions)
+    graph.add_node('shifts', load_shifts if replay else shifts)
     graph.add_node('build_suspects', build_suspects)
     graph.add_node('baseline', load_baseline if replay else baseline)
     graph.add_node('sections', load_sections if replay else sections)
@@ -48,29 +54,32 @@ def build_graph(replay: bool):
     graph.add_node('write_report', write_report)
 
     # EDGES
-
     graph.add_edge(START, 'check_cwv')
  # the gate: END when real users have no problem, otherwise both collectors in parallel
     graph.add_conditional_edges("check_cwv", route_gate, [
                                 "collect_psi", "collect_trace", 'pass_report'])
     # a list of start nodes: wait for both
     graph.add_edge(["collect_psi", "collect_trace"], "compare")
-    # each failing metric goes the way that can measure it: INP to clicks, LCP/TBT to load tests,
-    # and a metric no step measures on to the report, which says so
+    # each failing metric goes the way that can measure it: INP to clicks, LCP/TBT/CLS to load
+    # tests, and a metric no step measures on to the report, which says so
     graph.add_conditional_edges("compare", route_after_compare, [
-                                "interactions", "build_suspects", "sections"])
-    graph.add_conditional_edges("interactions", route_to_loop, ["build_suspects", "sections"])
-    graph.add_edge("build_suspects", "baseline")
+                                "interactions", "baseline", "sections"])
+    graph.add_conditional_edges("interactions", route_to_loop, [
+                                "baseline", "sections"])
+    # CLS reads its shifts from the baseline load that shifted most, before the suspects
+    graph.add_conditional_edges("baseline", route_after_baseline, [
+                                "shifts", "build_suspects"])
+    graph.add_edge("shifts", "build_suspects")
 
     if replay:
         # replay stays offline: live tests against a baseline recorded earlier would compare
         # two different days of the page
         # the report is rebuilt from the saved tests and findings
         graph.add_node("load_investigation", load_investigation)
-        graph.add_edge("baseline", "load_investigation")
+        graph.add_edge("build_suspects", "load_investigation")
         graph.add_edge("load_investigation", "sections")
     else:
-        add_investigator(graph, "baseline")
+        add_investigator(graph, "build_suspects")
 
     # every path ends here: the elements behind the failing metrics get their page sections
     graph.add_edge("sections", "write_report")
@@ -85,9 +94,12 @@ def add_investigator(graph: StateGraph, after: str) -> None:
     # a tool that raises becomes an error message the model can act on, not a crashed run
     graph.add_node("tools", ToolNode(TOOLS, handle_tool_errors=True))
     graph.add_node("cut_short", cut_short)
+    graph.add_node("ask_split", ask_split)
     graph.add_edge(after, "investigate")
-    # the loop: a tool call goes to tools and back, an answer ends, a test past a limit cuts short
+    # the loop: a tool call goes to tools and back, an answer ends, a test past a limit cuts short,
+    # and an answer that left a group test unsplit is asked once to split it
     graph.add_conditional_edges("investigate", route_investigate, [
-                                "tools", "cut_short", "sections"])
+                                "tools", "cut_short", "ask_split", "sections"])
     graph.add_edge("tools", "investigate")
+    graph.add_edge("ask_split", "investigate")
     graph.add_edge("cut_short", "sections")

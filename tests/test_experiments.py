@@ -4,6 +4,7 @@ import pytest
 
 from wpi.evidence import crux, experiments
 from wpi.evidence.experiments import (
+    change_text,
     changes,
     experiment_item,
     resolve_targets,
@@ -19,10 +20,10 @@ SUSPECT = EvidenceItem(id="suspect.ads.example", source="suspects", kind="suspec
                        data={"patterns": ["*://a.ads.example:*/*", "*://b.ads.example:*/*"]})
 BASE = [
     EvidenceItem(id="baseline.lcp", source="baseline", kind="metric",
-                 data={"median_ms": 4000, "noise_ms": 300, "values_ms": [3900, 4000, 4200],
+                 data={"median": 4000, "noise": 300, "values": [3900, 4000, 4200],
                        "loads": 3}),
     EvidenceItem(id="baseline.tbt", source="baseline", kind="metric",
-                 data={"median_ms": 600, "noise_ms": 100, "values_ms": [550, 600, 650],
+                 data={"median": 600, "noise": 100, "values": [550, 600, 650],
                        "loads": 3}),
 ]
 
@@ -45,17 +46,25 @@ def test_changes_carry_every_load_and_no_verdict():
     base = {i.id.removeprefix("baseline."): i.data for i in BASE}
     lcp, tbt = changes(base, result)
     # the model decides whether a change is real, from all the loads
-    assert (lcp.delta_ms, lcp.baseline_values_ms, lcp.test_values_ms) == (
+    assert (lcp.delta, lcp.baseline_values, lcp.test_values) == (
         -450, [3900, 4000, 4200], [3500, 3600])
-    assert tbt.delta_ms == -50 and "verdict" not in tbt.model_dump()
+    assert tbt.delta == -50 and "verdict" not in tbt.model_dump()
 
 
 def test_a_metric_no_test_load_measured_has_no_test_value():
     result = summarize([Load(index=1, lcp_ms=2000), Load(index=2, error="TimeoutError")], None)
     base = {i.id.removeprefix("baseline."): i.data for i in BASE}
     lcp, tbt = changes(base, result)
-    assert (lcp.delta_ms, lcp.test_values_ms) == (-2000, [2000])
-    assert (tbt.test_ms, tbt.test_values_ms) == (None, [])
+    assert (lcp.delta, lcp.test_values) == (-2000, [2000])
+    assert (tbt.test, tbt.test_values) == (None, [])
+
+
+def test_cls_prints_3_decimals_and_no_unit():
+    base = {"cls": {"median": 0.1974, "noise": 0, "values": [0.1974, 0.1974, 0.1974]}}
+    # 0, not missing: the test removed every shift in that load
+    [cls] = changes(base, summarize([Load(index=1, cls=0.02), Load(index=2, cls=0.0)], None))
+    assert change_text(cls) == (
+        "CLS 0.197 → 0.010 (-0.187; baseline loads 0.197/0.197/0.197, test loads 0.020/0.000)")
 
 
 def test_run_experiment_blocks_numbers_and_saves(tmp_path, monkeypatch):
@@ -171,6 +180,6 @@ def test_a_failed_page_check_keeps_the_numbers_and_the_reason(tmp_path, monkeypa
         raise RuntimeError("model not found")
 
     exp = with_screenshots(tmp_path, monkeypatch, fails)
-    assert exp.changes[0].test_values_ms
+    assert exp.changes[0].test_values
     assert summary_line(exp).endswith(
         "page not checked (check failed: RuntimeError: model not found)")

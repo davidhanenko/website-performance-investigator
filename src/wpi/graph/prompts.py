@@ -49,8 +49,14 @@ How to test:
 - Test what is tied to the failing metrics.
 - For LCP, start from the LCP element: test what delays it (its own file, render-blocking \
 files, scripts that run before it).
-- Test a suspect group before its single files. Split a group only after it showed an effect; \
-to block single files, pass their URLs in urls.
+- For CLS, start from the layout shifts (shift.*): what moved, what changed on screen and what \
+ran just before each. Block what ran before the worst shift (shift.1) first.
+- Test a suspect group before its single files. A group that showed an effect is not yet the \
+cause when it has more than one file: split it before you stop. First block alone its file with \
+the most time tied to the failing metric (get_details lists each file's times; for CLS, \
+ms_before_shift). If the effect stays, that file is the cause; if not, block half of the other \
+files and keep halving the half that keeps the effect. To block single files, pass their URLs \
+in urls.
 - One change per test: one group, or files from one group.
 - Each test lists every load next to the unchanged page's loads. Decide whether a change is \
 real by comparing it with how much the unchanged page varies from load to load, and say why. \
@@ -58,8 +64,9 @@ One or two loads say little.
 - Each test says whether the page stayed intact or broke, judged from its screenshot against \
 the unchanged page. If the page broke, the test failed and its speed-up is not a win. Say what \
 disappeared.
-- Stop when the cause is clear or the suspects run out. Tests and minutes are limited: once a \
-limit is reached, only record_finding still runs, so record what you learned and stop.
+- Stop when one file, or the smallest set of files that keeps the effect, is found, or the \
+suspects run out. Tests and minutes are limited: once a limit is reached, only record_finding \
+still runs, so record what you learned, name the files a split left untested, and stop.
 
 Evidence rules:
 - Cite evidence ids exactly as given. Test results get ids exp.1, exp.2, ...
@@ -80,6 +87,20 @@ Lab clicks (inp.lab.*) were each made once in this run: the control, its INP, it
 the scripts that ran are observed; that they explain the field INP is suspected. A click with an \
 error measured nothing. scripts_ms counts only main-thread tasks of 50 ms or more that overlap the \
 click: empty means no such task ran, not that no script ran.
+Layout shifts (trace.layout_shifts, shift.*) come from the lab load named in load: a baseline-* \
+file is the baseline load that shifted most, one of the loads the tests compare with; trace-* is \
+the main trace, which the other trace.* items come from. Which elements moved, and what the frames \
+before and after show changed, are observed. What ran just before a shift is suspected until a \
+test that blocks it changes CLS. Its scripts_ms is each script's main-thread ms in the tasks, of \
+any length, that overlap the time from the before frame to the shift: how much ran, not how long \
+before the shift. Every element a shift lists was moved by something else, and what caused the \
+shift is usually not in the list. Their boxes are cut to the screen, so came_into_view, \
+left_view and visible_size_changed can be an element pushed into or out of view, not one \
+inserted, removed or resized. Take the cause from what the frames before and after show \
+changed: an element inserted, removed or resized before the moved ones, a web font, a late \
+stylesheet or an animation; when the frames don't show it, say it is unknown. Reserved space \
+(width and height, aspect-ratio, min-height, a placeholder) is the fix for content that loads \
+late or is inserted: recommend it only for that content, never for an element a shift lists.
 Sections (section.*) say where on the page an element from the evidence is. In every finding \
 about an element, name its section in plain words and cite the section id.
 Labels:
@@ -105,9 +126,10 @@ def format_evidence(state: InvestigationState) -> str:
 def short_suspect(item: EvidenceItem) -> str:
     # totals only: the file list comes from get_details when the model asks for it
     d = item.data
+    shift = f"{d['ms_before_shift']} ms just before a shift, " if "cls" in d["metrics"] else ""
     return (f"{item.id}: {d['party']} party, metrics {d['metrics']}, "
             f"main thread {d['trace_ms']} ms ({d['trace_ms_before_lcp']} ms before LCP), "
-            f"{len(d['files'])} files, "
+            f"{shift}{len(d['files'])} files, "
             f"evidence {d['evidence_ids']}")
 
 
@@ -117,6 +139,8 @@ def investigate_context(state: InvestigationState) -> HumanMessage:
     baseline = [i.model_dump_json() for i in items if i.source == "baseline"]
     others = [i.id for i in items if i.source not in ("suspects", "baseline")]
     lcp_element = [i.model_dump_json() for i in items if i.id in LCP_ELEMENT]
+    # what moved, what the frames show and what ran before: where a CLS investigation starts
+    shifts = [i.model_dump_json() for i in items if i.source == "shift"]
     findings = state["comparison"].findings
     minutes_left = settings.max_minutes - \
         (time.time() - state["started_at"]) / 60
@@ -129,6 +153,7 @@ def investigate_context(state: InvestigationState) -> HumanMessage:
         + ("\n".join(f.model_dump_json()
            for f in findings) or "no failing metric found"),
         "The LCP element:\n" + "\n".join(lcp_element) if lcp_element else "",
+        "The top layout shifts, worst first:\n" + "\n".join(shifts) if shifts else "",
         "Suspects, most main-thread time first:\n" +
         ("\n".join(suspects) or "none"),
         "Baseline, the unchanged page:\n" +

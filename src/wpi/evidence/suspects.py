@@ -34,6 +34,16 @@ def suspect_files(by_id: dict[str, EvidenceItem], metrics: set[str]) -> dict[str
     if "tbt" in metrics and scripts:
         for url, ms in scripts.data["scripts_ms"].items():
             add(files, url, "script", "tbt", scripts, trace_ms=ms)
+    if "cls" in metrics:
+        # the element that moved is the symptom: what ran just before the shift is the suspect
+        for shift in (i for i in by_id.values() if i.source == "shift"):
+            ran = shift.data.get("ran_before") or {}
+            for url, ms in ran.get("scripts_ms", {}).items():
+                add(files, url, "script_before_shift", "cls", shift)
+                # not a sum: two shifts can share a before frame, and so the same tasks
+                files[url]["ms_before_shift"] = max(files[url].get("ms_before_shift", 0), ms)
+            for url in ran.get("finished", []):
+                add(files, url, "finished_before_shift", "cls", shift)
     return files
 
 
@@ -82,6 +92,7 @@ def group_item(domain: str, files: list[dict], page_site: str,
         "patterns": block_patterns(files, page_hosts),
         "trace_ms": sum(f.get("trace_ms", 0) for f in files),
         "trace_ms_before_lcp": sum(f.get("trace_ms_before_lcp", 0) for f in files),
+        "ms_before_shift": sum(f.get("ms_before_shift", 0) for f in files),
         "files": files,
         "evidence_ids": sorted({i for f in files for i in f["evidence_ids"]}),
     }
@@ -103,5 +114,6 @@ def suspect_groups(items: list[EvidenceItem], metrics: set[str], url: str) -> li
     suspects = [group_item(domain, files, site(page_url), page_hosts)
                 for domain, files in groups.items()]
     suspects.sort(key=lambda s: (
-        s.data["trace_ms"], s.data["trace_ms_before_lcp"]), reverse=True)
+        s.data["trace_ms"], s.data["trace_ms_before_lcp"], s.data["ms_before_shift"]),
+        reverse=True)
     return suspects

@@ -1,4 +1,5 @@
 import base64
+import mimetypes
 from pathlib import Path
 
 from langchain.chat_models import init_chat_model
@@ -11,5 +12,6 @@ def get_model(model: str | None = None, effort: str | None = None):
 
 
 def image_block(path: Path) -> dict:
+    # Anthropic takes the media type from mime_type: page screenshots are PNG, trace frames JPEG
     return {"type": "image", "base64": base64.b64encode(path.read_bytes()).decode(),
-            "mime_type": "image/png"}
+            "mime_type": mimetypes.guess_file_type(path)[0]}

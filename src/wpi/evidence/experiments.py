@@ -2,12 +2,13 @@ import asyncio
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 
 from wpi.config import settings
 from wpi.evidence.loads import METRICS, Baseline, Load, Mock, load_pages, saved_shot, summarize
 from wpi.evidence.models import Device, EvidenceItem
 from wpi.evidence.page_check import PageCheck, judge_page
+from wpi.evidence.suspects import exact_pattern, file_pattern
 from wpi.runs import append_jsonl
 
 # one browser at a time: two tests loading together would slow each other down
@@ -16,16 +17,19 @@ ONE_AT_A_TIME = asyncio.Lock()
 
 class Change(BaseModel):
     metric: str
-    baseline_ms: float
+    # runs saved before CLS have *_ms keys: both names validate, the new one is dumped
+    baseline: float = Field(validation_alias=AliasChoices("baseline", "baseline_ms"))
     # None: no test load measured this metric
-    test_ms: float | None
-    # test - baseline: negative means the change made the page faster
-    delta_ms: float | None
+    test: float | None = Field(validation_alias=AliasChoices("test", "test_ms"))
+    # test - baseline: negative means the change made the page faster or more stable
+    delta: float | None = Field(validation_alias=AliasChoices("delta", "delta_ms"))
     # the baseline's spread (max - min of its loads)
-    noise_ms: int
+    noise: float = Field(validation_alias=AliasChoices("noise", "noise_ms"))
     # every load, not a verdict: the model judges a change against how much the page varies
-    baseline_values_ms: list[int] = []
-    test_values_ms: list[int] = []
+    baseline_values: list[float] = Field(
+        default=[], validation_alias=AliasChoices("baseline_values", "baseline_values_ms"))
+    test_values: list[float] = Field(
+        default=[], validation_alias=AliasChoices("test_values", "test_values_ms"))
 
 
 class Experiment(BaseModel):
@@ -59,20 +63,40 @@ def resolve_targets(targets: list[str], items: list[EvidenceItem]) -> list[str]:
     return list(dict.fromkeys(patterns))
 
 
+def unsplit(items: list[EvidenceItem], asked: list[str]) -> list[tuple[str, str, int]]:
+    by_id = {i.id: i for i in items}
+    tests = [i for i in items if i.source == "experiment"]
+    left = []
+    for n, test in enumerate(tests):
+        for target in test.data["targets"]:
+            group = by_id.get(target)
+            if group is None or group.source != "suspects" or len(group.data["files"]) < 2:
+                continue
+            # a file can be named as written, as its group pattern, or as its exact pattern
+            names = {p for f in group.data["files"]
+                     for p in (f["url"], file_pattern(f["url"]), exact_pattern(f["url"]))}
+            # split: a later test blocks some of the group's files without the whole group
+            split = any(target not in t.data["targets"] and names & set(t.data["targets"])
+                        for t in tests[n + 1:])
+            if not split and test.id not in asked:
+                left.append((test.id, target, len(group.data["files"])))
+    return left
+
+
 def changes(base: dict[str, dict], result: Baseline) -> list[Change]:
     out = []
     for m in METRICS:
         if m not in base:
             continue
-        before = base[m]["median_ms"]
+        before = base[m]["median"]
         test = result.metrics.get(m)
         out.append(Change(
-            metric=m, baseline_ms=before, noise_ms=base[m]["noise_ms"],
-            test_ms=test.median_ms if test else None,
-            delta_ms=test.median_ms - before if test else None,
+            metric=m, baseline=before, noise=base[m]["noise"],
+            test=test.median if test else None,
+            delta=round(test.median - before, 4) if test else None,
             # runs saved before values were kept have only the median
-            baseline_values_ms=base[m].get("values_ms", []),
-            test_values_ms=test.values_ms if test else [],
+            baseline_values=base[m].get("values", []),
+            test_values=test.values if test else [],
         ))
     return out
 
@@ -132,16 +156,24 @@ def experiment_item(exp: Experiment) -> EvidenceItem:
     })
 
 
-def values(ms: list[int]) -> str:
-    return "/".join(str(v) for v in ms) or "none"
+def number(metric: str, value: float, sign: str = "") -> str:
+    # CLS has no unit and stays below 1: 3 decimals; LCP and TBT: whole ms
+    return format(value, sign + (".3f" if metric == "cls" else ".0f"))
+
+
+def values(metric: str, loads: list[float]) -> str:
+    return "/".join(number(metric, v) for v in loads) or "none"
 
 
 def change_text(c: Change) -> str:
-    loads = f"baseline loads {values(c.baseline_values_ms)}, test loads {values(c.test_values_ms)}"
-    if c.test_ms is None:
-        return f"{c.metric.upper()} {c.baseline_ms:.0f} → not measured ({loads})"
-    return (f"{c.metric.upper()} {c.baseline_ms:.0f} → {c.test_ms:.0f} ms "
-            f"({c.delta_ms:+.0f}; {loads})")
+    m = c.metric
+    loads = (f"baseline loads {values(m, c.baseline_values)}, "
+             f"test loads {values(m, c.test_values)}")
+    if c.test is None:
+        return f"{m.upper()} {number(m, c.baseline)} → not measured ({loads})"
+    unit = "" if m == "cls" else " ms"
+    return (f"{m.upper()} {number(m, c.baseline)} → {number(m, c.test)}{unit} "
+            f"({number(m, c.delta, '+')}; {loads})")
 
 
 def page_text(exp: Experiment) -> str:

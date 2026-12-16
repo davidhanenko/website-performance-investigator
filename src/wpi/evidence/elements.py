@@ -1,5 +1,3 @@
-"""Page sections: find the elements the evidence points at in the live page, as in the Inspect
-panel, and let a model name the part of the page each one is in."""
 import asyncio
 import json
 import re

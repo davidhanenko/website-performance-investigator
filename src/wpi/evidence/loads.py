@@ -2,15 +2,18 @@ import asyncio
 from pathlib import Path
 from statistics import median
 
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 
 from wpi.config import settings
 from wpi.evidence.models import Device, EvidenceItem
+from wpi.evidence.shifts import cls_value
 from wpi.evidence.trace import call_text, open_page, trace_load
 from wpi.evidence.trace_metrics import read_tbt, read_trace
 from wpi.evidence.trace_tasks import lcp_time, time_origin
 
-METRICS = ("lcp", "tbt")
+METRICS = ("lcp", "tbt", "cls")
+# each metric's field in Load: CLS has no unit
+LOAD_FIELDS = {"lcp": "lcp_ms", "tbt": "tbt_ms", "cls": "cls"}
 
 
 class Mock(BaseModel):
@@ -31,14 +34,16 @@ class Load(BaseModel):
     tbt_ms: int | None = None
     # "tti" or "trace_end": how far TBT was counted in this load
     tbt_end: str | None = None
+    cls: float | None = None
     error: str | None = None
 
 
 class Spread(BaseModel):
-    median_ms: float
+    # runs saved before CLS have *_ms keys: both names validate, the new one is dumped
+    median: float = Field(validation_alias=AliasChoices("median", "median_ms"))
     # max - min of the loads: a change smaller than this may be chance
-    noise_ms: int
-    values_ms: list[int]
+    noise: float = Field(validation_alias=AliasChoices("noise", "noise_ms"))
+    values: list[float] = Field(validation_alias=AliasChoices("values", "values_ms"))
 
 
 class Baseline(BaseModel):
@@ -58,6 +63,8 @@ def load_metrics(trace_file: Path) -> dict:
         "tbt_ms": tbt["value_ms"] if tbt else None,
         "tbt_end": tbt["end"] if tbt else None,
         "lcp_ms": None if lcp is None else round((lcp - origin[0]) / 1000),
+        # the load's worst shift cluster: 0 when a test removed every shift, not missing
+        "cls": cls_value(trace),
     }
 
 
@@ -105,16 +112,17 @@ async def load_pages(url: str, device: Device, mocks: list[Mock], n: int,
     return loads, shot
 
 
-def spread(values: list[int]) -> Spread:
-    return Spread(median_ms=median(values), noise_ms=max(values) - min(values),
-                  values_ms=values)
+def spread(values: list[float]) -> Spread:
+    # 4 decimals, as CLS is read: a difference of two floats would carry float noise
+    return Spread(median=round(median(values), 4), noise=round(max(values) - min(values), 4),
+                  values=values)
 
 
 def summarize(loads: list[Load], screenshot: Path | None) -> Baseline:
     metrics = {}
     for m in METRICS:
         values = [v for load in loads if (
-            v := getattr(load, f"{m}_ms")) is not None]
+            v := getattr(load, LOAD_FIELDS[m])) is not None]
         if values:
             metrics[m] = spread(values)
     return Baseline(loads=loads, metrics=metrics,
@@ -130,6 +138,28 @@ def saved_shot(run_dir: Path, name: str) -> Path | None:
     return run_dir / "loads" / shot if shot else None
 
 
+def load_cls(load_dir: Path, load: Load) -> float | None:
+    # a load saved before CLS was kept per load has no cls key: read it from the load's trace
+    if "cls" in load.model_fields_set:
+        return load.cls
+    trace = read_trace(load_dir / load.trace)
+    return cls_value(trace) if trace else None
+
+
+def worst_load(run_dir: Path, device: Device) -> Path | None:
+    path = run_dir / f"baseline-{device}.json"
+    if not path.exists():
+        return None
+    load_dir = run_dir / "loads"
+    loads = Baseline.model_validate_json(path.read_text()).loads
+    scored = [(cls, load.trace) for load in loads if load.trace and not load.error
+              and (cls := load_cls(load_dir, load)) is not None]
+    if not scored:
+        return None
+    # the load that shifted most shows the shifts best; max keeps the first of equal loads
+    return load_dir / max(scored, key=lambda s: s[0])[1]
+
+
 def failed_loads(baseline: Baseline) -> int:
     return sum(load.error is not None for load in baseline.loads)
 
@@ -137,8 +167,8 @@ def failed_loads(baseline: Baseline) -> int:
 def baseline_items(baseline: Baseline) -> list[EvidenceItem]:
     items = []
     for m, s in baseline.metrics.items():
-        data = {"median_ms": s.median_ms, "noise_ms": s.noise_ms, "values_ms": s.values_ms,
-                "loads": len(s.values_ms), "failed_loads": failed_loads(baseline)}
+        data = {"median": s.median, "noise": s.noise, "values": s.values,
+                "loads": len(s.values), "failed_loads": failed_loads(baseline)}
         if m == "tbt":
             # without a quiet window TBT runs to the trace's end: say how often that happened
             data["to_trace_end"] = sum(

@@ -20,9 +20,9 @@ SUSPECT = EvidenceItem(id="suspect.ads.example", source="suspects", kind="suspec
     "files": [{"url": "https://a.ads.example/ad.js"}], "evidence_ids": ["trace.scripts"]})
 BASE = [
     EvidenceItem(id="baseline.lcp", source="baseline", kind="metric",
-                 data={"median_ms": 4000, "noise_ms": 300, "loads": 3}),
+                 data={"median": 4000, "noise": 300, "loads": 3}),
     EvidenceItem(id="baseline.tbt", source="baseline", kind="metric",
-                 data={"median_ms": 600, "noise_ms": 100, "loads": 3}),
+                 data={"median": 600, "noise": 100, "loads": 3}),
 ]
 
 
@@ -171,20 +171,40 @@ def test_urls_are_blocked_exactly_query_included(tmp_path, monkeypatch):
     assert loads == [["https://cdn.example/load.php?m=a\\+b"]]
 
 
-def route(failing, outcome="fail", compared=()):
+def route(failing, outcome="fail", compared=(), router=nodes.route_to_loop):
     findings = [{"metric": m, "failing_in": ["lab"], "explained": "no", "work": "",
                  "label": "unknown", "evidence_ids": [], "missing": []} for m in compared]
-    return nodes.route_to_loop({"cwv": CwvCheck(level="url", outcome=outcome, failing=failing),
-                                "comparison": Comparison(findings=findings)})
+    return router({"cwv": CwvCheck(level="url", outcome=outcome, failing=failing),
+                   "comparison": Comparison(findings=findings)})
 
 
 def test_tests_run_only_for_a_failing_metric_a_load_can_measure():
-    assert route(["lcp", "inp"]) == "build_suspects"
-    # INP or CLS alone: block-and-reload can't measure them, so the report says so
+    assert route(["lcp", "inp"]) == "baseline"
+    assert route(["cls"]) == "baseline"
+    # INP alone: block-and-reload can't measure it, so the report says so
     assert route(["inp"]) == "sections"
-    assert route(["cls"]) == "sections"
     # no real-user verdict: lab failures from compare decide, TBT included
-    assert route([], outcome="unknown", compared=["tbt"]) == "build_suspects"
+    assert route([], outcome="unknown", compared=["tbt"]) == "baseline"
+
+
+def test_cls_reads_the_shifts_after_the_baseline():
+    assert route(["cls"], router=nodes.route_after_compare) == "baseline"
+    assert route(["cls"], router=nodes.route_after_baseline) == "shifts"
+    # INP + CLS: clicks first, then the baseline (route_to_loop above)
+    assert route(["inp", "cls"], router=nodes.route_after_compare) == "interactions"
+    assert route(["lcp"], router=nodes.route_after_baseline) == "build_suspects"
+
+
+def targets(edges, node):
+    return {e.target for e in edges if e.source == node}
+
+
+def test_the_shifts_step_sits_between_the_baseline_and_the_suspects():
+    for replay in (True, False):
+        edges = build_graph(replay=replay).get_graph().edges
+        # every value a router returns must be in its list
+        assert targets(edges, "baseline") == {"shifts", "build_suspects"}
+        assert targets(edges, "shifts") == {"build_suspects"}
 
 
 def test_failing_inp_goes_to_clicks_first():
