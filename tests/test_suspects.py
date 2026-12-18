@@ -87,6 +87,20 @@ def test_cls_suspects_are_what_ran_just_before_a_shift():
     assert shop["files"][0]["roles"] == ["finished_before_shift"]
 
 
+CHECK = EvidenceItem(id="psi.lab.unused-css-rules", source="psi", kind="check", data={
+    "title": "Reduce unused CSS", "savings": {"LCP": 300, "FCP": 450}, "failed": [],
+    "elements": [], "files": [{"url": "https://cdn.styles.test/site.css"}]})
+
+
+def test_files_a_failed_psi_check_names_are_suspects_for_the_failing_metrics_it_tags():
+    groups = suspect_groups([*ITEMS, CHECK], {"lcp"}, PAGE)
+    styles = next(g for g in groups if g.id == "suspect.styles.test").data
+    assert styles["files"][0]["roles"] == ["psi_check"]
+    assert (styles["metrics"], styles["evidence_ids"]) == (["lcp"], ["psi.lab.unused-css-rules"])
+    # FCP is never tested, and the check has no TBT tag
+    assert "suspect.styles.test" not in ids(suspect_groups([*ITEMS, CHECK], {"tbt"}, PAGE))
+
+
 def lcp_event(name, ts_ms, size=100):
     return {"name": name, "ts": ts_ms * 1000, "args": {"frame": "F", "data": {"size": size}}}
 

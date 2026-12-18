@@ -53,6 +53,12 @@ def suspect_files(by_id: dict[str, EvidenceItem], metrics: set[str]) -> dict[str
             add(files, url, "script_in_click", "inp", click, click_ms=ms)
         for url, ms in scripts.data["scripts_ms"].items() if scripts else []:
             add(files, url, "script", "inp", scripts, trace_ms=ms)
+    # a failed PageSpeed check counts against each failing metric it is tagged with
+    for check in (i for i in by_id.values() if i.kind == "check"):
+        tags = {tag.lower() for tag in check.data.get("savings") or {}}
+        for metric in sorted(tags & metrics):
+            for f in check.data["files"]:
+                add(files, f["url"], "psi_check", metric, check)
     return files
 
 
