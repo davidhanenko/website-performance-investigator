@@ -33,6 +33,13 @@ RESOURCE_AUDITS = [
 RESOURCE_FIELDS = ("url", "source", "totalBytes", "wastedBytes", "wastedMs", "cacheLifetimeMs")
 MAX_ROWS = 5
 
+# audits with items of their own below; every other red check becomes a generic one
+READ_AUDITS = {"lcp-breakdown-insight", *RESOURCE_AUDITS, "forced-reflow-insight",
+               "network-dependency-tree-insight", "layout-shifts"}
+# modes PSI never colours red: listed apart, shown without a colour, or failed to run
+NOT_CHECKS = {"manual", "notApplicable", "informative", "error"}
+FILE_TYPES = ("url", "source-location")
+
 
 def is_failed(audit: dict | None) -> bool:
     # score None = not applicable, >= 0.9 = passed
@@ -242,6 +249,129 @@ def layout_shift_items(audits: dict) -> list[EvidenceItem]:
                          data={"title": audit["title"], "shifts": shifts})]
 
 
+def is_severe(audit: dict) -> bool:
+    # PSI's red: a score below 0.5, or none
+    score = audit.get("score")
+    return audit.get("scoreDisplayMode") not in NOT_CHECKS and (score is None or score < 0.5)
+
+
+def node_element(cell) -> dict | None:
+    if not isinstance(cell, dict):
+        return None
+    return {"selector": cell.get("selector"), "label": cell.get("nodeLabel"),
+            "snippet": (cell.get("snippet") or "")[:200]}
+
+
+def file_url(cell) -> str | None:
+    # a url cell is a string or {value}; a source-location is {url, line, column}
+    url = (cell.get("url") or cell.get("value")) if isinstance(cell, dict) else cell
+    # url columns also hold "Unattributable", inline CSS and data: URLs: none is a file
+    return url if isinstance(url, str) and url.startswith(("http://", "https://")) else None
+
+
+def text_of(cell) -> str | None:
+    text = cell.get("value") if isinstance(cell, dict) else cell
+    return str(text)[:200] if text is not None else None
+
+
+def typed_cells(row: dict, types: dict) -> list[tuple[str | None, str, object]]:
+    # a cell's own type wins over its column's
+    return [((cell.get("type") if isinstance(cell, dict) else None) or types.get(key), key, cell)
+            for key, cell in row.items() if key not in ("subItems", "debugData")]
+
+
+def add_element(elements: list[dict], element: dict) -> dict:
+    # one element can fill several rows, e.g. one per layout shift
+    for known in elements:
+        if all(known[k] == element[k] for k in ("selector", "label", "snippet")):
+            return known
+    elements.append(element)
+    return element
+
+
+def read_row(row: dict, types: dict, sub_types: dict, found: dict) -> None:
+    owner = None
+    for value_type, _, cell in typed_cells(row, types):
+        if value_type == "node" and (element := node_element(cell)):
+            owner = owner or add_element(found["elements"], element)
+        elif value_type in FILE_TYPES and (url := file_url(cell)):
+            found["files"].append(url)
+    for sub in (row.get("subItems") or {}).get("items", []):
+        cells = typed_cells(sub, sub_types)
+        texts = {key: text for value_type, key, cell in cells
+                 if value_type == "text" and (text := text_of(cell))}
+        named = {}
+        for value_type, _, cell in cells:
+            if value_type == "node" and (element := node_element(cell)):
+                named["element"] = element
+            elif value_type in FILE_TYPES and (url := file_url(cell)):
+                named["file"] = url
+                found["files"].append(url)
+        if texts and owner:
+            # a sub-row with text says why its row's element is listed, e.g. a shift's cause
+            reasons = owner.setdefault("reasons", [])
+            if {**texts, **named} not in reasons and len(reasons) < MAX_ROWS:
+                reasons.append({**texts, **named})
+        elif not texts and "element" in named:
+            add_element(found["elements"], named["element"])
+
+
+def read_details(details, found: dict) -> None:
+    # any details shape: lists, tables with their sub-rows, checklists, a bare element
+    kind = details.get("type") if isinstance(details, dict) else None
+    if kind == "list":
+        for part in details.get("items") or []:
+            section = isinstance(part, dict) and part.get("type") == "list-section"
+            read_details(part.get("value") if section else part, found)
+    elif kind == "node":
+        add_element(found["elements"], node_element(details))
+    elif kind == "checklist" and isinstance(details.get("items"), dict):
+        # a line with a false value is one PSI shows as failed
+        found["failed"] += [line.get("label") for line in details["items"].values()
+                            if not line.get("value") and line.get("label")]
+    elif kind in ("table", "opportunity"):
+        headings = details.get("headings") or []
+        types = {h.get("key"): h.get("valueType") for h in headings}
+        # a sub-row column takes its parent column's type unless it has its own
+        sub_types = {h["subItemsHeading"].get("key"):
+                     h["subItemsHeading"].get("valueType", h.get("valueType"))
+                     for h in headings if h.get("subItemsHeading")}
+        for row in details.get("items") or []:
+            read_row(row, types, sub_types, found)
+
+
+def check_item(audit_id: str, audit: dict, page_urls: set) -> EvidenceItem:
+    found = {"elements": [], "files": [], "failed": []}
+    read_details(audit.get("details"), found)
+    # the page itself is never a file a test can block
+    files = [url for url in dict.fromkeys(found["files"]) if url not in page_urls]
+    return EvidenceItem(
+        id=f"psi.lab.{audit_id.removesuffix('-insight')}",
+        source="psi",
+        kind="check",
+        data={
+            "title": audit["title"],
+            "savings": audit.get("metricSavings"),
+            "failed": found["failed"],
+            "elements": found["elements"][:MAX_ROWS],
+            "files": [{"url": url} for url in files[:MAX_ROWS]],
+        },
+    )
+
+
+def check_items(lighthouse: dict) -> list[EvidenceItem]:
+    refs = [ref for category in lighthouse["categories"].values() for ref in category["auditRefs"]]
+    # metric audits are measurements and hidden ones PSI doesn't show: neither is a check
+    skip = READ_AUDITS | {ref["id"] for ref in refs if ref.get("group") in ("metrics", "hidden")}
+    page_urls = {lighthouse.get("finalUrl"), lighthouse.get("mainDocumentUrl")}
+    items = []
+    for audit_id in dict.fromkeys(ref["id"] for ref in refs):
+        audit = lighthouse["audits"].get(audit_id)
+        if audit_id not in skip and audit and is_severe(audit):
+            items.append(check_item(audit_id, audit, page_urls))
+    return items
+
+
 def build_bundle(report: dict, device: str) -> Bundle:
     audits = report["lighthouseResult"]["audits"]
     level = field_level(report)
@@ -253,6 +383,7 @@ def build_bundle(report: dict, device: str) -> Bundle:
         + resource_items(audits)
         + reflow_items(audits)
         + chain_items(audits)
+        + check_items(report["lighthouseResult"])
     )
     return Bundle(
         url=report["lighthouseResult"]["finalUrl"],

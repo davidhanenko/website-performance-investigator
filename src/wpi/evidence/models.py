@@ -11,7 +11,7 @@ class EvidenceItem(BaseModel):
                     "experiment", "interaction", "section", "shift"]
     kind: Literal["metric", "element", "breakdown", "resources",
                   "chain", "context", "insight", "section", "file", "unmapped", "script", "suspect",
-                  "experiment", "interaction", "shift"]
+                  "experiment", "interaction", "shift", "check"]
     data: dict
 
 
