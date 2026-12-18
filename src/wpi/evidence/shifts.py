@@ -1,7 +1,7 @@
 import asyncio
 import base64
 import json
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from collections import defaultdict
 from pathlib import Path
 
@@ -122,15 +122,8 @@ def layout_shifts_item(trace: Trace, load: str) -> EvidenceItem | None:
         "load": load, "cluster": cluster, "shifts": [shift_facts(s, origin_ts) for s in shown]})
 
 
-def top_shifts(shifts: list[dict]) -> list[tuple[dict, float | None]]:
-    times = [s["ts"] for s in shifts]
-    top = sorted(worst_cluster(shifts), key=lambda s: s["score"], reverse=True)[:TOP_SHIFTS]
-    pairs = []
-    for s in top:
-        # the next later shift in the trace: the after frame must not show its change yet
-        j = bisect_right(times, s["ts"])
-        pairs.append((s, times[j] if j < len(times) else None))
-    return pairs
+def top_shifts(shifts: list[dict]) -> list[dict]:
+    return sorted(worst_cluster(shifts), key=lambda s: s["score"], reverse=True)[:TOP_SHIFTS]
 
 
 def read_frames(trace_file: Path) -> list[dict]:
@@ -141,13 +134,10 @@ def read_frames(trace_file: Path) -> list[dict]:
     return sorted(frames, key=lambda f: f["ts"])
 
 
-def pick_frames(shift_ts: float, next_ts: float | None,
-                times: list[float]) -> tuple[int | None, int | None]:
+def pick_frames(shift_ts: float, times: list[float]) -> tuple[int | None, int | None]:
     i = bisect_left(times, shift_ts)
-    # the frame right after a shift can come <1 ms later and still show the old layout
-    last = (bisect_left(times, next_ts) if next_ts is not None else len(times)) - 1
-    after = last if last >= i else (i if i < len(times) else None)
-    return (i - 1 if i else None), after
+    # DevTools' pair: the last frame before the shift and the first at or after it
+    return (i - 1 if i else None), (i if i < len(times) else None)
 
 
 def save_frames(frames: list[dict], picked: tuple[int | None, int | None], out_dir: Path,
@@ -265,15 +255,15 @@ async def find_shifts(trace_file: Path, run_dir: Path,
         return item, []
     frames = await asyncio.to_thread(read_frames, trace_file)
     times = [f["ts"] for f in frames]
-    picks = [pick_frames(s["ts"], next_ts, times) for s, next_ts in top]
+    picks = [pick_frames(s["ts"], times) for s in top]
     # from the last frame that still shows the old layout, or navigation start, to the shift
     windows = [(frames[before]["ts"] if before is not None else origin_ts, s["ts"])
-               for (s, _), (before, _) in zip(top, picks, strict=True)]
+               for s, (before, _) in zip(top, picks, strict=True)]
     tasks = await asyncio.to_thread(tasks_in, trace_file, trace.threads, windows)
     out_dir = run_dir / "loads"
     out_dir.mkdir(parents=True, exist_ok=True)
     found = []
-    for n, ((s, _), pick, window) in enumerate(zip(top, picks, windows, strict=True), 1):
+    for n, (s, pick, window) in enumerate(zip(top, picks, windows, strict=True), 1):
         facts = shift_facts(s, origin_ts)
         saved = save_frames(frames, pick, out_dir, n, device)
         changed, error = await check_shift(saved, facts["moves"])
