@@ -23,6 +23,12 @@ names for a shift is suspected."""
 # what PageSpeed and the trace say about the LCP element: where an LCP investigation starts
 LCP_ELEMENT = ("psi.lab.lcp-element", "trace.insight.lcp_breakdown")
 
+# a failed PageSpeed check: what its lab run measured, and the cause it only matched
+PSI_CHECKS = """\
+- A failed PageSpeed check (psi.lab.* with failed, elements and files) comes from PageSpeed's \
+lab run: that it failed and what it lists are observed there. A cause it gives (its failed \
+lines, the reasons next to an element) is suspected until a test changes the metric."""
+
 COMPARE_SYSTEM = f"""You compare performance evidence for one page: \
 real-user data (crux.*; psi.field.* is the same data via PageSpeed), a PageSpeed lab run \
 (psi.lab.*), and a local Chrome trace (trace.*). Some sources may be missing.
@@ -47,6 +53,9 @@ say what the results mean.
 
 How to test:
 - Test what is tied to the failing metrics.
+- A failed PageSpeed check can give a cause next to an element (reasons), such as a web font \
+or an injected iframe before a layout shift. When that cause is a file, test it first, before \
+the starting points below.
 - For LCP, start from the LCP element: test what delays it (its own file, render-blocking \
 files, scripts that run before it).
 - For CLS, start from the layout shifts (shift.*): what moved, what changed on screen and what \
@@ -69,6 +78,7 @@ limit is reached, only record_finding still runs, so record what you learned and
 Evidence rules:
 - Cite evidence ids exactly as given. Test results get ids exp.1, exp.2, ...
 {LABELS}
+{PSI_CHECKS}
 - Record each conclusion with record_finding before you stop, including what the tests ruled out.
 - When you are done, answer with a short plain-text summary and no tool call."""
 
@@ -106,6 +116,7 @@ Sections (section.*) say where on the page an element from the evidence is. In e
 about an element, name its section in plain words and cite the section id.
 Labels:
 {LABELS}
+{PSI_CHECKS}
 Rules: cite ids exactly as given, at least one per finding; never mix field and lab numbers in \
 one claim; name a framework only if an evidence item shows it; a test whose page or click_page \
 is null was not checked, so it can't show the page stayed intact."""
