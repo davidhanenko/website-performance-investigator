@@ -122,9 +122,8 @@ before the shift. Every element a shift lists was moved by something else, and w
 shift is usually not in the list. Their boxes are cut to the screen, so came_into_view, \
 left_view and visible_size_changed can be an element pushed into or out of view, not one \
 inserted, removed or resized. Take the cause from what the frames before and after show \
-changed: an image or video that appears with no space reserved, inside or before the moved \
-ones; an element inserted, removed or resized before the moved ones; a web font, a late \
-stylesheet or an animation. When neither the frames nor a test show it, say it is unknown. The \
+changed: an element inserted, removed or resized before the moved ones, a web font, a late \
+stylesheet or an animation; when neither the frames nor a test show it, say it is unknown. The \
 docs give reserved space (width and height, aspect-ratio, min-height, a placeholder) for content \
 that loads late or is inserted, and no fix for an element that kept its size and was only pushed.
 Sections (section.*) say where on the page an element from the evidence is. In an answer about \
