@@ -30,12 +30,9 @@ TEST = item("exp.1", "experiment", kind="experiment", action="block",
                 {"metric": "cls", "baseline": 0.07, "test": 0.0, "delta": -0.07, "noise": 0.01}],
             loads=3, failed_loads=0, screenshot="exp-1-mobile.png", page="broke",
             page_changed="The layout is gone")
-ANSWER = {"metric": "cls", "headline": "The list jumps when its images load",
-          "label": "suspected", "label_why": "seen in the frames, not tested",
-          "seen": "A 0.083 shift moved the list.", "cause": "The images have no reserved space.",
-          "where": "The product list", "fix": "Give the images width and height.",
-          "confirm": "Block the images and reload.", "ruled_out": [],
-          "evidence_ids": ["shift.1", "crux.cls"]}
+ANSWER = {"metric": "cls", "issue": "A 0.083 shift moved the product list.",
+          "cause": "The images have no reserved space.", "label": "suspected",
+          "fix": "Give the images width and height.", "evidence_ids": ["shift.1", "crux.cls"]}
 
 
 def state(items, failing=("lcp", "cls"), level="url"):
@@ -45,10 +42,7 @@ def state(items, failing=("lcp", "cls"), level="url"):
 
 
 def report(**changes):
-    return Report.model_validate({
-        "outcome": "partly explained", "summary": "CLS: the images have no reserved space.",
-        "answers": [ANSWER], "tests": [{"id": "exp.1", "showed": "Page broke: proves nothing"}],
-        "caveats": [], **changes})
+    return Report.model_validate({"answers": [ANSWER], **changes})
 
 
 def test_the_scoreboard_calls_out_what_real_users_fail_and_the_lab_load_passes():
@@ -61,14 +55,16 @@ def test_the_scoreboard_calls_out_what_real_users_fail_and_the_lab_load_passes()
     assert "> PageSpeed's lab load passes CLS, but real users fail it." in md
 
 
-def test_an_answer_shows_the_frames_of_the_shift_it_cites():
+def test_a_finding_says_issue_cause_and_fix_under_the_frames_of_its_shift():
     md = render(report(), state([*FIELD, SHIFT, TEST]), set())
-    assert "## CLS · The list jumps when its images load" in md
-    assert '<img src="loads/shift-1-before-mobile.jpg" width="260">' in md
-    assert '<img src="loads/shift-1-after-mobile.jpg" width="260">' in md
-    assert "| **Cause** | The images have no reserved space. |" in md
-    # an empty part is left out
-    assert "Ruled out" not in md
+    assert ("### CLS\n\n| Before the shift (5.1 s) | After (5.4 s) |\n|---|---|\n"
+            '| <img src="loads/shift-1-before-mobile.jpg" width="260"> '
+            '| <img src="loads/shift-1-after-mobile.jpg" width="260"> |\n\n'
+            "- **Issue:** A 0.083 shift moved the product list.\n"
+            "- **Cause** (suspected): The images have no reserved space.\n"
+            "- **Fix:** Give the images width and height.") in md
+    # evidence ids are checked in code, not shown to the reader
+    assert "shift.1" not in md
 
 
 def test_a_shift_without_frames_shows_no_picture():
@@ -76,15 +72,18 @@ def test_a_shift_without_frames_shows_no_picture():
     assert "<img" not in render(report(), state([*FIELD, bare]), set())
 
 
-def test_the_tests_table_shows_each_change_and_a_broken_page():
-    md = render(report(), state([*FIELD, *BASELINE, TEST]), set())
-    assert ("| exp.1 | cdn.example | 4 s → 2.5 s | 0.07 → 0 "
-            "| **broke** · [screenshot](loads/exp-1-mobile.png) | Page broke: proves nothing |"
-            ) in md
-    assert "The unchanged page varies by LCP ±90 ms · CLS ±0.01 from load to load." in md
+def test_what_we_ran_lists_each_source_in_a_line_and_a_broken_test_page():
+    md = render(report(), state([*FIELD, *LAB, *BASELINE, SHIFT, TEST]), set())
+    assert ("## What we ran\n\n"
+            "- Real-user data from Chrome's CrUX report.\n"
+            "- One PageSpeed lab load.\n"
+            "- 3 loads of our own in Chrome (Slow 4G, 4x slower CPU), "
+            "with screenshots of each layout shift.\n"
+            "- 1 reload with files blocked: cdn.example (the page broke).") in md
 
 
-def test_a_run_without_field_data_a_baseline_or_tests_still_renders():
-    md = render(report(answers=[], tests=[]), state(LAB, failing=(), level="none"), set())
+def test_a_run_without_field_data_a_baseline_or_answers_still_renders():
+    md = render(report(answers=[]), state(LAB, failing=(), level="none"), set())
     assert "| LCP | no data | — | 3.1 s | — |" in md
-    assert "No tests ran." in md
+    assert "- One PageSpeed lab load." in md
+    assert "Nothing found for the failing metrics." in md

@@ -88,23 +88,19 @@ for a developer who never saw the run. Review the investigator's findings, don't
 lower a label the cited evidence doesn't support, and keep what was measured apart from what is \
 inferred from it.
 The report is about the failing metrics: the ones real users fail or, with no real-user data, \
-the ones that fail in the lab. outcome is explained when an answer names a cause for every \
-failing metric, and inconclusive when none does. A cause found for a metric that passes doesn't \
-count. A failing metric that no test or measurement covers is unknown: say it was not measured.
-How to write it:
-- One answer per failing metric, the clearest first. Lead with the culprit: cause names the \
-most likely cause in plain words, even when it is only suspected. That is what the developer \
-needs; the label says how sure it is, so the words don't hedge.
-- A cause is unknown only when no frame, test or PageSpeed check gives a candidate; then cause \
-says what is missing.
-- seen is what the run measured or saw; ruled_out what tests showed is not the cause; fix what \
-to change; confirm the test that would prove the cause, when no test did.
-- tests: for each exp.*, what it showed in a few words.
-- Code shows the numbers table, the frames, the tests and the ids next to your words: never \
-write evidence ids, or the words observed, suspected and unknown, in the text.
-- Caveats about the whole run (throttling, noise, lab against field) go once into caveats, \
-never into an answer.
-- Short plain sentences, numbers with units.
+the ones that fail in the lab. A cause found for a metric that passes doesn't count. A failing \
+metric that no test or measurement covers is unknown: say it was not measured.
+Code shows the numbers table, what was run and the frames. You write one answer per failing \
+metric, the clearest first, and each says three things:
+- issue: what goes wrong and where on the page, with numbers; for a shift, what the frames before \
+and after show changed.
+- cause: the most likely cause in plain words, even when it is only suspected; the label says how \
+sure it is, so the words don't hedge. Add what a test ruled out in a few words when it matters. A \
+cause is unknown only when no frame, test or PageSpeed check gives a candidate; then cause says \
+what is missing.
+- fix: what to change.
+Never write evidence ids, the words observed, suspected and unknown, or notes about the whole \
+run (throttling, noise) in the text. Short plain sentences, numbers with units.
 Lab clicks (inp.lab.*) were each made once in this run, on the loaded page: the control, its \
 INP, its three parts and the scripts that ran are observed; that they explain the field INP is \
 suspected. A click with an error measured nothing. scripts_ms counts only main-thread tasks of 50 \
@@ -127,7 +123,7 @@ stylesheet or an animation; when neither the frames nor a test show it, say it i
 docs give reserved space (width and height, aspect-ratio, min-height, a placeholder) for content \
 that loads late or is inserted, and no fix for an element that kept its size and was only pushed.
 Sections (section.*) say where on the page an element from the evidence is. In an answer about \
-an element, put its section in where, in plain words, and cite the section id in evidence_ids.
+an element, name its section in issue, in plain words, and cite the section id in evidence_ids.
 Labels:
 {LABELS}
 {PSI_CHECKS}

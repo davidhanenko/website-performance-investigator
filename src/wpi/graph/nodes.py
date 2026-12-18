@@ -362,7 +362,7 @@ def cut_short(state: InvestigationState) -> dict:
 
 
 def cited(report: Report) -> set[str]:
-    return {i for a in report.answers for i in a.evidence_ids} | {t.id for t in report.tests}
+    return {i for a in report.answers for i in a.evidence_ids}
 
 
 async def draft_report(material: str) -> Report:
@@ -392,7 +392,7 @@ async def write_report(state: InvestigationState) -> dict:
         bad = cited(report) - known
     md = render(report, state, bad)
     save_report(state, md)
-    log("write_report", f"done, {report.outcome}")
+    log("write_report", f"done, {len(report.answers)} answers")
     return {"report_md": md}
 
 

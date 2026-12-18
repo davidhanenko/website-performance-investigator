@@ -3,8 +3,9 @@ from pathlib import Path
 
 from wpi.evidence.crux import GOOD
 from wpi.evidence.models import EvidenceItem
+from wpi.evidence.trace import DEVICES
 from wpi.graph.prompts import gate_line
-from wpi.graph.schemas import Answer, Report, TestNote
+from wpi.graph.schemas import Answer, Report
 from wpi.graph.state import InvestigationState
 
 # the scoreboard's rows: the three Core Web Vitals, then TBT, the lab's stand-in for INP
@@ -13,7 +14,6 @@ ROWS = ("lcp", "inp", "cls", "tbt")
 LOADS = "loads"
 FRAME_WIDTH = 260
 SIDES = {"before": "Before the shift", "after": "After"}
-PAGE = {"intact": "intact", "broke": "**broke**"}
 
 
 def header(state: InvestigationState) -> list[str]:
@@ -32,11 +32,6 @@ def value(metric: str, v: float | None) -> str:
 
 def seconds(ms: float) -> str:
     return f"{ms / 1000:.1f} s"
-
-
-def cell(text: str) -> str:
-    # a table row is one line, and a bare pipe would end the cell
-    return " ".join(text.split()).replace("|", "\\|")
 
 
 def field_cell(metric: str, item: EvidenceItem | None) -> str:
@@ -103,63 +98,50 @@ def frames(shift: EvidenceItem) -> list[str]:
     sides = [s for s in SIDES if s in saved]
     if not sides:
         return []
-    d = shift.data
     heads = [f"{SIDES[s]} ({seconds(saved[s]['time_ms'])})" for s in sides]
     shots = [f'<img src="{LOADS}/{saved[s]["file"]}" width="{FRAME_WIDTH}">' for s in sides]
-    return [f"*{shift.id}: a shift of {round(d['score'], 3):g} at {seconds(d['time_ms'])}*", "",
-            f"| {' | '.join(heads)} |", "|" + "---|" * len(sides), f"| {' | '.join(shots)} |", ""]
+    return [f"| {' | '.join(heads)} |", "|" + "---|" * len(sides), f"| {' | '.join(shots)} |", ""]
+
+
+def what_we_ran(state: InvestigationState) -> list[str]:
+    # facts from the run's items, one line per source, no results: those are in the findings
+    items = state["items"]
+    ids = {i.id for i in items}
+    lines = []
+    if any(i.startswith("crux.") for i in ids):
+        lines.append("Real-user data from Chrome's CrUX report.")
+    if any(i.startswith("psi.lab.") for i in ids):
+        lines.append("One PageSpeed lab load.")
+    loads = next((i.data.get("values") for i in items if i.source == "baseline"), None)
+    if loads:
+        emulate = DEVICES[state["device"]]["emulate"]
+        cpu = emulate["cpuThrottlingRate"]
+        slow = f"{emulate['networkConditions']}" + (f", {cpu}x slower CPU" if cpu > 1 else "")
+        shots = ", with screenshots of each layout shift" if any(
+            i.source == "shift" for i in items) else ""
+        lines.append(f"{len(loads)} loads of our own in Chrome ({slow}){shots}.")
+    clicks = sum(i.startswith("inp.lab.") for i in ids)
+    if clicks:
+        lines.append(f"{clicks} clicks on the loaded page.")
+    tests = [i for i in items if i.source == "experiment"]
+    if tests:
+        blocked = [", ".join(t.removeprefix("suspect.") for t in e.data["targets"])
+                   + (" (the page broke)" if e.data.get("page") == "broke" else "")
+                   for e in tests]
+        reloads = "1 reload" if len(tests) == 1 else f"{len(tests)} reloads"
+        lines.append(f"{reloads} with files blocked: {'; '.join(blocked)}.")
+    return [f"- {line}" for line in lines] or ["Nothing ran."]
 
 
 def answer_block(answer: Answer, items: dict[str, EvidenceItem]) -> list[str]:
-    label = f"`{answer.label}`" + (f" · {answer.label_why}" if answer.label_why else "")
-    lines = [f"## {answer.metric.upper()} · {answer.headline}", "", label, ""]
-    # what the frames show is the clearest evidence a shift has: they go first
+    lines = [f"### {answer.metric.upper()}", ""]
+    # the frames are the clearest evidence a shift has: they go first
     for i in answer.evidence_ids:
         if i in items and items[i].source == "shift":
             lines += frames(items[i])
-    rows = [("What we saw", answer.seen), ("Cause", answer.cause), ("Where", answer.where),
-            ("Fix to check", answer.fix), ("To confirm", answer.confirm),
-            ("Ruled out", "; ".join(answer.ruled_out))]
-    lines += ["| | |", "|---|---|",
-              *(f"| **{name}** | {cell(text)} |" for name, text in rows if text.strip())]
-    return [*lines, "", f"<sub>Evidence: {' · '.join(answer.evidence_ids)}</sub>", ""]
-
-
-def change(metric: str, c: dict | None) -> str:
-    if c is None:
-        return "—"
-    return f"{value(metric, c['baseline'])} → {value(metric, c['test'])}"
-
-
-def page_cell(data: dict) -> str:
-    text = PAGE.get(data.get("page"), "not checked")
-    if data.get("screenshot"):
-        text += f" · [screenshot]({LOADS}/{data['screenshot']})"
-    if "click_page" in data:
-        text += f" · after the click: {PAGE.get(data['click_page'], 'not checked')}"
-    return text
-
-
-def tests_table(items: list[EvidenceItem], notes: list[TestNote]) -> list[str]:
-    tests = [i for i in items if i.source == "experiment"]
-    if not tests:
-        return ["## Tests", "", "No tests ran.", ""]
-    by_id = {i.id: i for i in items}
-    showed = {n.id: n.showed for n in notes}
-    metrics = list(dict.fromkeys(c["metric"] for t in tests for c in t.data["changes"]))
-    head = ["Test", "Blocked", *(m.upper() for m in metrics), "Page", "What it showed"]
-    lines = ["## Tests", "", f"| {' | '.join(head)} |", "|" + "---|" * len(head)]
-    for t in tests:
-        changes = {c["metric"]: c for c in t.data["changes"]}
-        blocked = ", ".join(target.removeprefix("suspect.") for target in t.data["targets"])
-        row = [t.id, cell(blocked), *(change(m, changes.get(m)) for m in metrics),
-               page_cell(t.data), cell(showed.get(t.id, ""))]
-        lines.append(f"| {' | '.join(row)} |")
-    # a change smaller than this is load-to-load noise, not the test
-    noise = [f"{m.upper()} ±{value(m, by_id[f'baseline.{m}'].data['noise'])}"
-             for m in metrics if f"baseline.{m}" in by_id]
-    if noise:
-        lines += ["", f"The unchanged page varies by {' · '.join(noise)} from load to load."]
+    lines += [f"- **Issue:** {answer.issue}", f"- **Cause** ({answer.label}): {answer.cause}"]
+    if answer.fix.strip():
+        lines.append(f"- **Fix:** {answer.fix}")
     return [*lines, ""]
 
 
@@ -168,13 +150,12 @@ def render(report: Report, state: InvestigationState, bad: set[str]) -> str:
     lines = header(state)
     if bad:
         lines.append(f"- Cited ids not in this run: {', '.join(sorted(bad))}")
-    lines += ["", f"**{report.outcome.capitalize()}.** {report.summary}", "",
-              *scoreboard(state), ""]
+    lines += ["", "## What we measured", "", *scoreboard(state), "",
+              "## What we ran", "", *what_we_ran(state), "", "## What we found", ""]
     for answer in report.answers:
         lines += answer_block(answer, items)
-    lines += tests_table(state["items"], report.tests)
-    if report.caveats:
-        lines += ["## Keep in mind", "", *(f"- {c}" for c in report.caveats), ""]
+    if not report.answers:
+        lines.append("Nothing found for the failing metrics.")
     return "\n".join(lines).rstrip() + "\n"
 
 
