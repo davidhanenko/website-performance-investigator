@@ -9,7 +9,7 @@ from langchain_core.exceptions import ModelError
 from langchain_core.messages import SystemMessage, ToolMessage
 
 from wpi.config import settings
-from wpi.evidence.crux import fetch_cwv, judge
+from wpi.evidence.crux import cwv_items, fetch_cwv, judge
 from wpi.evidence.elements import Section, element_refs, find_sections, section_item
 from wpi.evidence.experiments import Experiment, experiment_item
 from wpi.evidence.findings import Finding
@@ -417,6 +417,11 @@ def load_cwv(state: InvestigationState) -> dict:
     if not path.exists():
         return {"cwv": CwvCheck(level="none", outcome="unknown")}
     check = CwvCheck.model_validate_json(path.read_text())
+    record = state["run_dir"] / f"crux-{state['device']}.json"
+    # like load_psi: items rebuilt from the saved raw record, so older runs get new fields too
+    if record.exists():
+        check = check.model_copy(
+            update={"items": cwv_items(json.loads(record.read_text()), check.level)})
     return {"cwv": check, "items": check.items}
 
 

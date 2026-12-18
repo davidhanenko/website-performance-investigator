@@ -138,7 +138,10 @@ def test_field_cwv_asks_for_the_origin_and_says_when_there_is_no_record(monkeypa
 
 def test_field_cwv_marks_a_metric_the_record_lacks(monkeypatch):
     async def fake_query(target, device):
-        return {"record": {"metrics": {"largest_contentful_paint": {"percentiles": {"p75": 3100}}}}}
+        lcp = {"percentiles": {"p75": 3100}, "histogram": [
+            {"start": 0, "end": 2500, "density": 0.6}, {"start": 2500, "end": 4000, "density": 0.3},
+            {"start": 4000, "density": 0.1}]}
+        return {"record": {"metrics": {"largest_contentful_paint": lcp}}}
 
     monkeypatch.setattr(crux, "query_crux", fake_query)
     lcp, inp, _ = asyncio.run(crux.field_cwv("https://example.com/", "url", "mobile"))
