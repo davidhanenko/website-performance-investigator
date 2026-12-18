@@ -362,7 +362,7 @@ def cut_short(state: InvestigationState) -> dict:
 
 
 def cited(report: Report) -> set[str]:
-    return {i for part in [*report.findings, *report.check_first] for i in part.evidence_ids}
+    return {i for a in report.answers for i in a.evidence_ids} | {t.id for t in report.tests}
 
 
 async def draft_report(material: str) -> Report:
