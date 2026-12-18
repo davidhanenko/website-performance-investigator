@@ -209,11 +209,13 @@ def baseline_shot(state: InvestigationState, click: bool = False) -> Path | None
     return shot if shot and shot.exists() else None
 
 
-def report_context(state: InvestigationState, found: list[Finding]) -> str:
+def report_context(state: InvestigationState, found: list[Finding], metrics: set[str]) -> str:
     compared = state["comparison"].findings
     parts = [
         f"Page: {state['url']} on {state['device']}.",
         gate_line(state["cwv"]),
+        # the answers are about these, not about every metric some source measured past a limit
+        f"Failing metrics, one answer each: {', '.join(sorted(metrics)) or 'none'}.",
         "\n".join(f"Note: {n}" for n in state.get("notes", [])),
         "Compare, before any test:\n"
         + ("\n".join(f.model_dump_json()

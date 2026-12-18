@@ -381,7 +381,7 @@ async def write_report(state: InvestigationState) -> dict:
     log("write_report", "start")
     found = read_jsonl(
         state["run_dir"], f"findings-{state['device']}.jsonl", Finding)
-    material = report_context(state, found)
+    material = report_context(state, found, failing(state))
     known = {item.id for item in state["items"]}
     report = await draft_report(material)
     bad = cited(report) - known
