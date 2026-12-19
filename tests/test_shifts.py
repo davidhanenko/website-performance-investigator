@@ -63,13 +63,13 @@ def test_cls_is_the_highest_cluster_total_and_0_with_no_shifts(tmp_path):
 FRAMES = [1000, 2000, 3000, 3500, 4000]
 
 
-def test_the_after_frame_is_the_last_one_before_the_next_shift():
-    # before: the last frame earlier than the shift
-    assert pick_frames(2500, 3800, FRAMES) == (1, 3)
-    # the next shift comes before any later frame: the next frame, as DevTools takes
-    assert pick_frames(2500, 2700, FRAMES) == (1, 2)
-    # the trace's last shift: the trace's last frame
-    assert pick_frames(2500, None, FRAMES) == (1, 4)
+def test_the_frames_are_the_last_before_the_shift_and_the_first_at_or_after_it():
+    assert pick_frames(2500, FRAMES) == (1, 2)
+    # a frame at the shift's own time is the after frame, as DevTools takes it
+    assert pick_frames(3000, FRAMES) == (1, 2)
+    # a shift before any frame, or after the last one
+    assert pick_frames(500, FRAMES) == (None, 0)
+    assert pick_frames(4500, FRAMES) == (4, None)
 
 
 def task(ts, dur):

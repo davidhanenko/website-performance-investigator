@@ -65,6 +65,8 @@ async def field_cwv(url: str, level: Literal["url", "origin"],
 # 75th-percentile limits: up to GOOD is good, above POOR is poor
 GOOD = {"lcp": 2500, "inp": 200, "cls": 0.1}
 POOR = {"lcp": 4000, "inp": 500, "cls": 0.25}
+# a CrUX histogram's three bins, in order: they end at the GOOD and the POOR limit
+BINS = ("good", "needs-improvement", "poor")
 
 
 def rating(name: str, p75: float) -> str:
@@ -81,10 +83,13 @@ def cwv_items(record: dict, level: str) -> list[EvidenceItem]:
             continue
         # CrUX sends CLS p75 as a string ("0.01")
         p75 = float(metrics[crux_name]["percentiles"]["p75"])
+        # the share of visits in each bin: how many users the p75 speaks for
+        shares = {bin_name: b["density"] for bin_name, b in
+                  zip(BINS, metrics[crux_name]["histogram"], strict=True)}
         items.append(EvidenceItem(
             id=f"crux.{name}",
             source="crux", kind="metric",
-            data={"p75": p75, "rating": rating(name, p75), "level": level}))
+            data={"p75": p75, "rating": rating(name, p75), "level": level, "shares": shares}))
     return items
 
 

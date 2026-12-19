@@ -25,25 +25,22 @@ class Comparison(BaseModel):
         description="One per failing metric; empty if none fail")
 
 
-class ReportFinding(BaseModel):
+class Answer(BaseModel):
+    # one failing metric: code adds the numbers table, what was run and the frames around it
     metric: Metric
-    claim: str = Field(description="One conclusion, one sentence")
-    label: Literal["observed", "suspected", "unknown"]
+    issue: str = Field(
+        description="What goes wrong and where on the page, one or two sentences with numbers")
+    cause: str = Field(
+        description="The most likely cause in plain words, even when only suspected; "
+                    "for unknown, what is missing")
+    label: Literal["observed", "suspected", "unknown"] = Field(
+        description="How sure the cause is")
+    fix: str = Field(
+        description="What to change; empty if the evidence points to nothing")
     evidence_ids: list[str] = Field(
-        description="Ids the claim rests on, at least one")
-    note: str = Field(
-        description="Where the finding is weak or tests disagree; empty if neither")
-
-
-class CheckFirst(BaseModel):
-    what: str = Field(
-        description="What a developer should check, one sentence")
-    evidence_ids: list[str]
+        description="Ids this answer rests on, at least one")
 
 
 class Report(BaseModel):
-    outcome: Literal["explained", "partly explained", "inconclusive"]
-    summary: str = Field(description="The answer in 2-3 sentences")
-    findings: list[ReportFinding]
-    check_first: list[CheckFirst] = Field(
-        description="Most likely cause first")
+    answers: list[Answer] = Field(
+        description="One per failing metric, the clearest answer first")

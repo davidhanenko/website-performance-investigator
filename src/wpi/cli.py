@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 import typer
 from langgraph.errors import GraphRecursionError
 
+from wpi.evals import load_cases, run_eval, save_results, table
 from wpi.evidence.psi import fetch_psi
 from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.trace import record_trace
@@ -90,3 +91,11 @@ def investigate(
     # every path through the graph ends in a report, so this key is always set
     typer.echo(state["report_md"])
     typer.echo(f"Run files: {run_dir}")
+
+
+@app.command("eval")
+def eval_cases(cases: Path = Path("evals/cases"), repeats: int = 3, note: str = "") -> None:
+    """Score reports rebuilt from saved runs against expected answers."""
+    scores = asyncio.run(run_eval(load_cases(cases), repeats))
+    typer.echo(table(scores, repeats))
+    typer.echo(f"Saved: {save_results(scores, repeats, note)}")

@@ -1269,6 +1269,7 @@ dependencies = [
     { name = "langgraph" },
     { name = "mcp" },
     { name = "pydantic-settings" },
+    { name = "pyyaml" },
     { name = "typer" },
 ]
 
@@ -1288,6 +1289,7 @@ requires-dist = [
     { name = "langgraph", specifier = ">=1.2.25" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "typer", specifier = ">=0.29.3" },
 ]
 

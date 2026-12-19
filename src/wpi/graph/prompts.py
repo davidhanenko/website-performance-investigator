@@ -83,14 +83,24 @@ Evidence rules:
 - When you are done, answer with a short plain-text summary and no tool call."""
 
 
-REPORT_SYSTEM = f"""You write the final report of a performance investigation of one page. \
-Review the investigator's findings, don't copy them: split a claim that mixes a measured and \
-an inferred part, lower a label the cited evidence doesn't support, note where a finding is weak \
-or tests disagree, and say what to check first.
+REPORT_SYSTEM = f"""You write the final report of a performance investigation of one page, \
+for a developer who never saw the run. Review the investigator's findings, don't copy them: \
+lower a label the cited evidence doesn't support, and keep what was measured apart from what is \
+inferred from it.
 The report is about the failing metrics: the ones real users fail or, with no real-user data, \
-the ones that fail in the lab. outcome is explained when a finding names a cause for every \
-failing metric, and inconclusive when none does. A cause found for a metric that passes doesn't \
-count. A failing metric that no test or measurement covers is unknown: say it was not measured.
+the ones that fail in the lab. A cause found for a metric that passes doesn't count. A failing \
+metric that no test or measurement covers is unknown: say it was not measured.
+Code shows the numbers table, what was run and the frames. You write one answer per failing \
+metric, the clearest first, and each says three things:
+- issue: what goes wrong and where on the page, with numbers; for a shift, what the frames before \
+and after show changed.
+- cause: the most likely cause in plain words, even when it is only suspected; the label says how \
+sure it is, so the words don't hedge. Add what a test ruled out in a few words when it matters. A \
+cause is unknown only when no frame, test or PageSpeed check gives a candidate; then cause says \
+what is missing.
+- fix: what to change.
+Never write evidence ids, the words observed, suspected and unknown, or notes about the whole \
+run (throttling, noise) in the text. Short plain sentences, numbers with units.
 Lab clicks (inp.lab.*) were each made once in this run, on the loaded page: the control, its \
 INP, its three parts and the scripts that ran are observed; that they explain the field INP is \
 suspected. A click with an error measured nothing. scripts_ms counts only main-thread tasks of 50 \
@@ -112,14 +122,14 @@ changed: an element inserted, removed or resized before the moved ones, a web fo
 stylesheet or an animation; when neither the frames nor a test show it, say it is unknown. The \
 docs give reserved space (width and height, aspect-ratio, min-height, a placeholder) for content \
 that loads late or is inserted, and no fix for an element that kept its size and was only pushed.
-Sections (section.*) say where on the page an element from the evidence is. In every finding \
-about an element, name its section in plain words and cite the section id.
+Sections (section.*) say where on the page an element from the evidence is. In an answer about \
+an element, name its section in issue, in plain words, and cite the section id in evidence_ids.
 Labels:
 {LABELS}
 {PSI_CHECKS}
-Rules: cite ids exactly as given, at least one per finding; never mix field and lab numbers in \
-one claim; name a framework only if an evidence item shows it; a test whose page or click_page \
-is null was not checked, so it can't show the page stayed intact."""
+Rules: cite ids exactly as given, at least one per answer; never mix field and lab numbers in \
+one sentence; name a framework only if an evidence item shows it; a test whose page or \
+click_page is null was not checked, so it can't show the page stayed intact."""
 
 
 def gate_line(cwv: CwvCheck) -> str:
@@ -195,11 +205,13 @@ def baseline_shot(state: InvestigationState, click: bool = False) -> Path | None
     return shot if shot and shot.exists() else None
 
 
-def report_context(state: InvestigationState, found: list[Finding]) -> str:
+def report_context(state: InvestigationState, found: list[Finding], metrics: set[str]) -> str:
     compared = state["comparison"].findings
     parts = [
         f"Page: {state['url']} on {state['device']}.",
         gate_line(state["cwv"]),
+        # the answers are about these, not about every metric some source measured past a limit
+        f"Failing metrics, one answer each: {', '.join(sorted(metrics)) or 'none'}.",
         "\n".join(f"Note: {n}" for n in state.get("notes", [])),
         "Compare, before any test:\n"
         + ("\n".join(f.model_dump_json()
@@ -215,4 +227,4 @@ def report_context(state: InvestigationState, found: list[Finding]) -> str:
 def retry_text(report: Report, bad: set[str]) -> str:
     return (f"\n\nYour report:\n{report.model_dump_json()}\n\nIt cites ids that are not in "
             f"this run: {sorted(bad)}. For each, use the right id from the material, or drop "
-            "the claim if it isn't worth keeping. Return the whole report again.")
+            "the id. Return the whole report again.")

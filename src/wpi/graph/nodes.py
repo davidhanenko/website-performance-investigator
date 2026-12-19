@@ -9,7 +9,7 @@ from langchain_core.exceptions import ModelError
 from langchain_core.messages import SystemMessage, ToolMessage
 
 from wpi.config import settings
-from wpi.evidence.crux import fetch_cwv, judge
+from wpi.evidence.crux import cwv_items, fetch_cwv, judge
 from wpi.evidence.elements import Section, element_refs, find_sections, section_item
 from wpi.evidence.experiments import Experiment, experiment_item
 from wpi.evidence.findings import Finding
@@ -153,6 +153,8 @@ async def collect_trace(state: InvestigationState) -> dict:
     return {"items": items, "notes": notes, "html": page_html(raw["dom"])}
 
 # Determine the next route in the investigation based on the current state
+
+
 async def compare(state: InvestigationState) -> dict:
     log("compare", "start")
     model = get_model().with_structured_output(Comparison, method="json_schema")
@@ -166,6 +168,7 @@ async def compare(state: InvestigationState) -> dict:
     save_json(state["run_dir"], f"comparison-{state['device']}.json", result)
     log("compare", f"done, {len(result.findings)} findings")
     return {"comparison": result}
+
 
 def failing(state: InvestigationState) -> set[str]:
     cwv = state["cwv"]
@@ -215,7 +218,8 @@ async def interactions(state: InvestigationState) -> dict:
 
 
 def load_interactions(state: InvestigationState) -> dict:
-    found = read_jsonl(state["run_dir"], f"interactions-{state['device']}.jsonl", Interaction)
+    found = read_jsonl(
+        state["run_dir"], f"interactions-{state['device']}.jsonl", Interaction)
     return {"items": [interaction_item(i) for i in found]}
 
 
@@ -232,7 +236,8 @@ async def shifts(state: InvestigationState) -> dict:
         return {"notes": [f"Layout shifts: not read ({type(e).__name__})"]}
     for s in found:
         append_jsonl(run_dir, f"shifts-{device}.jsonl", s)
-        log("shifts", f"{s.id} at {s.time_ms} ms, score {s.score}: {s.changed or s.error}")
+        log("shifts",
+            f"{s.id} at {s.time_ms} ms, score {s.score}: {s.changed or s.error}")
     # written last, even when nothing shifted: it tells a replay the step finished
     create_run_file(run_dir, f"layout-shifts-{device}.json", item.model_dump())
     log("shifts", f"done, {len(found)} shifts from {item.data['load']}")
@@ -266,7 +271,8 @@ async def sections(state: InvestigationState) -> dict:
 
 
 def load_sections(state: InvestigationState) -> dict:
-    found = read_jsonl(state["run_dir"], f"sections-{state['device']}.jsonl", Section)
+    found = read_jsonl(
+        state["run_dir"], f"sections-{state['device']}.jsonl", Section)
     return {"items": [section_item(s) for s in found]}
 
 
@@ -283,6 +289,8 @@ def build_suspects(state: InvestigationState) -> dict:
     return {"items": suspects}
 
 # Build the baseline for the investigation based on load metrics and screenshots
+
+
 async def baseline(state: InvestigationState) -> dict:
     log("baseline", "start")
     device = state["device"]
@@ -362,7 +370,7 @@ def cut_short(state: InvestigationState) -> dict:
 
 
 def cited(report: Report) -> set[str]:
-    return {i for part in [*report.findings, *report.check_first] for i in part.evidence_ids}
+    return {i for a in report.answers for i in a.evidence_ids}
 
 
 async def draft_report(material: str) -> Report:
@@ -381,7 +389,7 @@ async def write_report(state: InvestigationState) -> dict:
     log("write_report", "start")
     found = read_jsonl(
         state["run_dir"], f"findings-{state['device']}.jsonl", Finding)
-    material = report_context(state, found)
+    material = report_context(state, found, failing(state))
     known = {item.id for item in state["items"]}
     report = await draft_report(material)
     bad = cited(report) - known
@@ -392,8 +400,8 @@ async def write_report(state: InvestigationState) -> dict:
         bad = cited(report) - known
     md = render(report, state, bad)
     save_report(state, md)
-    log("write_report", f"done, {report.outcome}")
-    return {"report_md": md}
+    log("write_report", f"done, {len(report.answers)} answers")
+    return {"report_md": md, "report": report}
 
 
 def pass_report(state: InvestigationState) -> dict:
@@ -417,6 +425,11 @@ def load_cwv(state: InvestigationState) -> dict:
     if not path.exists():
         return {"cwv": CwvCheck(level="none", outcome="unknown")}
     check = CwvCheck.model_validate_json(path.read_text())
+    record = state["run_dir"] / f"crux-{state['device']}.json"
+    # like load_psi: items rebuilt from the saved raw record, so older runs get new fields too
+    if record.exists():
+        check = check.model_copy(
+            update={"items": cwv_items(json.loads(record.read_text()), check.level)})
     return {"cwv": check, "items": check.items}
 
 

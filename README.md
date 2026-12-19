@@ -56,6 +56,16 @@ To collect the evidence without running the agent:
 uv run wpi evidence https://example.com
 ```
 
+## Evals
+
+`wpi eval` rebuilds reports from saved runs (no browser) and scores them with code checks: every failing metric answered, every cited id exists, the expected culprit cited, the expected label, and no `observed` cause once the test results are removed. Each case runs several times, so scores are pass counts.
+
+```bash
+uv run wpi eval --repeats 3 --note baseline
+```
+
+Cases and results stay local in `evals/cases/` and `evals/results/`; [evals/example-case.yaml](evals/example-case.yaml) shows the format.
+
 ## Stack
 
 Python · LangGraph · LangChain · Claude · Chrome DevTools MCP · PageSpeed Insights API · Chrome UX Report API · Pydantic · Typer · uv
@@ -63,6 +73,5 @@ Python · LangGraph · LangChain · Claude · Chrome DevTools MCP · PageSpeed I
 ## What's next
 
 - Memory of past investigations (Postgres + pgvector), so a new page starts from causes already seen on similar pages.
-- An evaluation set of pages with known causes, to score reports.
 - An HTTP API (FastAPI) and a Docker image.
 - Cloud deployment.

@@ -1,9 +1,19 @@
 from datetime import datetime
 from pathlib import Path
 
+from wpi.evidence.crux import GOOD
+from wpi.evidence.models import EvidenceItem
+from wpi.evidence.trace import DEVICES
 from wpi.graph.prompts import gate_line
-from wpi.graph.schemas import Report
+from wpi.graph.schemas import Answer, Report
 from wpi.graph.state import InvestigationState
+
+# the scoreboard's rows: the three Core Web Vitals, then TBT, the lab's stand-in for INP
+ROWS = ("lcp", "inp", "cls", "tbt")
+# frames and screenshots sit in the run folder's loads/, next to the report
+LOADS = "loads"
+FRAME_WIDTH = 260
+SIDES = {"before": "Before the shift", "after": "After"}
 
 
 def header(state: InvestigationState) -> list[str]:
@@ -12,25 +22,141 @@ def header(state: InvestigationState) -> list[str]:
     return [f"# {state['url']} ({state['device']})", "", gate_line(state["cwv"]), "", *notes]
 
 
-def ids(evidence_ids: list[str]) -> str:
-    return ", ".join(f"`{i}`" for i in evidence_ids)
+def value(metric: str, v: float | None) -> str:
+    if v is None:
+        return "—"
+    if metric == "cls":
+        return f"{round(v, 3):g}"
+    return f"{v / 1000:.3g} s" if v >= 1000 else f"{v:.0f} ms"
+
+
+def seconds(ms: float) -> str:
+    return f"{ms / 1000:.1f} s"
+
+
+def field_cell(metric: str, item: EvidenceItem | None) -> str:
+    # real-user data has only the three Core Web Vitals: TBT is lab-only
+    if metric not in GOOD:
+        return "—"
+    if item is None or item.data.get("p75") is None:
+        return "no data"
+    rating = (item.data.get("rating") or "").replace("-", " ")
+    return f"{value(metric, item.data['p75'])} · {rating}"
+
+
+def shares_bar(item: EvidenceItem | None) -> str:
+    shares = item.data.get("shares") if item else None
+    if not shares:
+        return "—"
+    # one square per tenth of visits, green, yellow, red
+    good = round(shares["good"] * 10)
+    poor = min(round(shares["poor"] * 10), 10 - good)
+    return "🟩" * good + "🟨" * (10 - good - poor) + "🟥" * poor + f" {shares['good']:.0%}"
+
+
+def loads_cell(metric: str, item: EvidenceItem | None) -> str:
+    if item is None:
+        return "—"
+    median = value(metric, item.data.get("median"))
+    values = item.data.get("values") or []
+    low, high = (value(metric, min(values)), value(metric, max(values))) if values else ("", "")
+    return f"{median} ({low}–{high})" if low != high else median
+
+
+def scoreboard(state: InvestigationState) -> list[str]:
+    items = {i.id: i for i in state["items"]}
+    failing = state["cwv"].failing
+    rows = [m for m in ROWS
+            if any(f"{source}.{m}" in items for source in ("crux", "psi.lab", "baseline"))]
+    if not rows:
+        return ["No metric was measured in this run."]
+    rows.sort(key=lambda m: m not in failing)
+    lines = ["| Metric | Real users, p75 | Good visits | PageSpeed lab | Our lab loads, median |",
+             "|---|---|---|---|---|"]
+    missed = []
+    for m in rows:
+        lab = items.get(f"psi.lab.{m}")
+        lab_value = lab.data.get("value") if lab else None
+        lab_cell = value(m, lab_value)
+        # the case a lab-only check misses: real users fail what the lab load passes
+        if m in failing and m in GOOD and lab_value is not None and lab_value <= GOOD[m]:
+            lab_cell += " · passes"
+            missed.append(m.upper())
+        name = f"**{m.upper()}**" if m in failing else m.upper()
+        field = items.get(f"crux.{m}")
+        lines.append(f"| {name} | {field_cell(m, field)} | {shares_bar(field)} | {lab_cell} | "
+                     f"{loads_cell(m, items.get(f'baseline.{m}'))} |")
+    if missed:
+        them = "it" if len(missed) == 1 else "them"
+        lines += ["", f"> PageSpeed's lab load passes {' and '.join(missed)}, "
+                      f"but real users fail {them}."]
+    return lines
+
+
+def frames(shift: EvidenceItem) -> list[str]:
+    saved = shift.data.get("frames") or {}
+    sides = [s for s in SIDES if s in saved]
+    if not sides:
+        return []
+    heads = [f"{SIDES[s]} ({seconds(saved[s]['time_ms'])})" for s in sides]
+    shots = [f'<img src="{LOADS}/{saved[s]["file"]}" width="{FRAME_WIDTH}">' for s in sides]
+    return [f"| {' | '.join(heads)} |", "|" + "---|" * len(sides), f"| {' | '.join(shots)} |", ""]
+
+
+def what_we_ran(state: InvestigationState) -> list[str]:
+    # facts from the run's items, one line per source, no results: those are in the findings
+    items = state["items"]
+    ids = {i.id for i in items}
+    lines = []
+    if any(i.startswith("crux.") for i in ids):
+        lines.append("Real-user data from Chrome's CrUX report.")
+    if any(i.startswith("psi.lab.") for i in ids):
+        lines.append("One PageSpeed lab load.")
+    loads = next((i.data.get("values") for i in items if i.source == "baseline"), None)
+    if loads:
+        emulate = DEVICES[state["device"]]["emulate"]
+        cpu = emulate["cpuThrottlingRate"]
+        slow = f"{emulate['networkConditions']}" + (f", {cpu}x slower CPU" if cpu > 1 else "")
+        shots = ", with screenshots of each layout shift" if any(
+            i.source == "shift" for i in items) else ""
+        lines.append(f"{len(loads)} loads of our own in Chrome ({slow}){shots}.")
+    clicks = sum(i.startswith("inp.lab.") for i in ids)
+    if clicks:
+        lines.append(f"{clicks} clicks on the loaded page.")
+    tests = [i for i in items if i.source == "experiment"]
+    if tests:
+        blocked = [", ".join(t.removeprefix("suspect.") for t in e.data["targets"])
+                   + (" (the page broke)" if e.data.get("page") == "broke" else "")
+                   for e in tests]
+        reloads = "1 reload" if len(tests) == 1 else f"{len(tests)} reloads"
+        lines.append(f"{reloads} with files blocked: {'; '.join(blocked)}.")
+    return [f"- {line}" for line in lines] or ["Nothing ran."]
+
+
+def answer_block(answer: Answer, items: dict[str, EvidenceItem]) -> list[str]:
+    lines = [f"### {answer.metric.upper()}", ""]
+    # the frames are the clearest evidence a shift has: they go first
+    for i in answer.evidence_ids:
+        if i in items and items[i].source == "shift":
+            lines += frames(items[i])
+    lines += [f"- **Issue:** {answer.issue}", f"- **Cause** ({answer.label}): {answer.cause}"]
+    if answer.fix.strip():
+        lines.append(f"- **Fix:** {answer.fix}")
+    return [*lines, ""]
 
 
 def render(report: Report, state: InvestigationState, bad: set[str]) -> str:
+    items = {i.id: i for i in state["items"]}
     lines = header(state)
     if bad:
         lines.append(f"- Cited ids not in this run: {', '.join(sorted(bad))}")
-    lines += ["", f"**{report.outcome.capitalize()}.** {report.summary}",
-              "", "## Findings", ""]
-    for f in report.findings:
-        lines.append(
-            f"- **{f.label}** · {f.metric.upper()}: {f.claim} ({ids(f.evidence_ids)})")
-        if f.note:
-            lines.append(f"  - {f.note}")
-    lines += ["", "## Check first", ""]
-    lines += [f"{n}. {c.what} ({ids(c.evidence_ids)})"
-              for n, c in enumerate(report.check_first, 1)]
-    return "\n".join(lines) + "\n"
+    lines += ["", "## What we measured", "", *scoreboard(state), "",
+              "## What we ran", "", *what_we_ran(state), "", "## What we found", ""]
+    for answer in report.answers:
+        lines += answer_block(answer, items)
+    if not report.answers:
+        lines.append("Nothing found for the failing metrics.")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def pass_markdown(state: InvestigationState) -> str:
