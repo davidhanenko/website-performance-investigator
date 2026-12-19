@@ -16,6 +16,7 @@ dependencies = [
     "langgraph>=1.2.25",
     "mcp>=2.3.0",
     "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.4",
     "typer>=0.29.3",
 ]
 

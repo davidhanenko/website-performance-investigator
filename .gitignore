@@ -9,3 +9,6 @@ init-spec.md
 .claude/
 CLAUDE.local.md
 .claude/settings.local.json
+
+evals/cases/
+evals/results/

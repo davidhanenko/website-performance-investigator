@@ -153,6 +153,8 @@ async def collect_trace(state: InvestigationState) -> dict:
     return {"items": items, "notes": notes, "html": page_html(raw["dom"])}
 
 # Determine the next route in the investigation based on the current state
+
+
 async def compare(state: InvestigationState) -> dict:
     log("compare", "start")
     model = get_model().with_structured_output(Comparison, method="json_schema")
@@ -166,6 +168,7 @@ async def compare(state: InvestigationState) -> dict:
     save_json(state["run_dir"], f"comparison-{state['device']}.json", result)
     log("compare", f"done, {len(result.findings)} findings")
     return {"comparison": result}
+
 
 def failing(state: InvestigationState) -> set[str]:
     cwv = state["cwv"]
@@ -215,7 +218,8 @@ async def interactions(state: InvestigationState) -> dict:
 
 
 def load_interactions(state: InvestigationState) -> dict:
-    found = read_jsonl(state["run_dir"], f"interactions-{state['device']}.jsonl", Interaction)
+    found = read_jsonl(
+        state["run_dir"], f"interactions-{state['device']}.jsonl", Interaction)
     return {"items": [interaction_item(i) for i in found]}
 
 
@@ -232,7 +236,8 @@ async def shifts(state: InvestigationState) -> dict:
         return {"notes": [f"Layout shifts: not read ({type(e).__name__})"]}
     for s in found:
         append_jsonl(run_dir, f"shifts-{device}.jsonl", s)
-        log("shifts", f"{s.id} at {s.time_ms} ms, score {s.score}: {s.changed or s.error}")
+        log("shifts",
+            f"{s.id} at {s.time_ms} ms, score {s.score}: {s.changed or s.error}")
     # written last, even when nothing shifted: it tells a replay the step finished
     create_run_file(run_dir, f"layout-shifts-{device}.json", item.model_dump())
     log("shifts", f"done, {len(found)} shifts from {item.data['load']}")
@@ -266,7 +271,8 @@ async def sections(state: InvestigationState) -> dict:
 
 
 def load_sections(state: InvestigationState) -> dict:
-    found = read_jsonl(state["run_dir"], f"sections-{state['device']}.jsonl", Section)
+    found = read_jsonl(
+        state["run_dir"], f"sections-{state['device']}.jsonl", Section)
     return {"items": [section_item(s) for s in found]}
 
 
@@ -283,6 +289,8 @@ def build_suspects(state: InvestigationState) -> dict:
     return {"items": suspects}
 
 # Build the baseline for the investigation based on load metrics and screenshots
+
+
 async def baseline(state: InvestigationState) -> dict:
     log("baseline", "start")
     device = state["device"]
@@ -393,7 +401,7 @@ async def write_report(state: InvestigationState) -> dict:
     md = render(report, state, bad)
     save_report(state, md)
     log("write_report", f"done, {len(report.answers)} answers")
-    return {"report_md": md}
+    return {"report_md": md, "report": report}
 
 
 def pass_report(state: InvestigationState) -> dict:

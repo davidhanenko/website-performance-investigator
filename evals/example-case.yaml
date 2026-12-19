@@ -1,0 +1,12 @@
+# Format example only (wpi eval never reads this file).
+# For a real case: copy it to evals/cases/<name>.yaml (git-ignored),
+# set run/url to one of your saved runs, and fill expect from that run's tests.
+
+url: https://www.example.com/
+run: runs/20260101_120000_www.example.com
+device: mobile
+force: false
+expect:
+  lcp:
+    culprit_ids: [exp.1, exp.2] # any one of these cited counts as naming the culprit
+    label: observed # optional: how sure the answer should be
