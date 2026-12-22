@@ -1,3 +1,4 @@
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
@@ -20,6 +21,7 @@ from wpi.graph.nodes import (
     load_sections,
     load_shifts,
     load_trace,
+    overview,
     pass_report,
     route_after_baseline,
     route_after_compare,
@@ -34,7 +36,7 @@ from wpi.graph.state import InvestigationState
 from wpi.graph.tools import TOOLS
 
 
-def build_graph(replay: bool):
+def build_graph(replay: bool, checkpointer: BaseCheckpointSaver | None = None):
     graph = StateGraph(InvestigationState)
 
 
@@ -51,14 +53,20 @@ def build_graph(replay: bool):
     graph.add_node('sections', load_sections if replay else sections)
     graph.add_node('pass_report', pass_report)
     graph.add_node('write_report', write_report)
+    graph.add_node('overview', overview)
 
     # EDGES
     graph.add_edge(START, 'check_cwv')
- # the gate: END when real users have no problem, otherwise both collectors in parallel
+ # the gate: PageSpeed always; with it the pass report when real users have no problem,
+ # otherwise the Chrome trace
     graph.add_conditional_edges("check_cwv", route_gate, [
                                 "collect_psi", "collect_trace", 'pass_report'])
-    # a list of start nodes: wait for both
+    # a list of start nodes: wait for both; on the pass path the trace never runs, so neither
+    # does compare
     graph.add_edge(["collect_psi", "collect_trace"], "compare")
+    # a side branch next to compare: its step waits for it, then the overview is done
+    graph.add_edge("collect_psi", "overview")
+    graph.add_edge("overview", END)
     # each failing metric goes the way that can measure it: INP to clicks, LCP/TBT/CLS to load
     # tests, and a metric no step measures on to the report, which says so
     graph.add_conditional_edges("compare", route_after_compare, [
@@ -85,7 +93,8 @@ def build_graph(replay: bool):
     graph.add_edge("pass_report", END)
     graph.add_edge("write_report", END)
 
-    return graph.compile()
+    # with a checkpointer the state is saved after every superstep, under the config's thread id
+    return graph.compile(checkpointer=checkpointer)
 
 
 def add_investigator(graph: StateGraph, after: str) -> None:

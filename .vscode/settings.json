@@ -1,3 +1,8 @@
 {
-  "cSpell.words": ["ainvoke", "dotenv", "load_dotenv"]
+  "cSpell.words": [
+    "ainvoke",
+    "checkpointer",
+    "dotenv",
+    "load_dotenv"
+  ]
 }

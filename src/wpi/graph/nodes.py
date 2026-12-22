@@ -1,12 +1,13 @@
 import asyncio
 import json
+import mimetypes
 import time
 from datetime import datetime
 from pathlib import Path
 
 import httpx
 from langchain_core.exceptions import ModelError
-from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from wpi.config import settings
 from wpi.evidence.crux import cwv_items, fetch_cwv, judge
@@ -33,6 +34,7 @@ from wpi.evidence.loads import (
 )
 from wpi.evidence.models import CwvCheck, Device, EvidenceItem
 from wpi.evidence.psi import fetch_psi
+from wpi.evidence.psi_digest import build_digest, final_screenshot
 from wpi.evidence.psi_extract import build_bundle
 from wpi.evidence.shifts import Shift, find_shifts, saved_layout_shifts, shift_item
 from wpi.evidence.source import page_html
@@ -44,14 +46,16 @@ from wpi.evidence.trace_tasks import long_task_items
 from wpi.graph.prompts import (
     COMPARE_SYSTEM,
     INVESTIGATE_SYSTEM,
+    OVERVIEW_SYSTEM,
     REPORT_SYSTEM,
     format_evidence,
     investigate_context,
+    overview_context,
     report_context,
     retry_text,
 )
-from wpi.graph.report import pass_markdown, render, save_report
-from wpi.graph.schemas import Comparison, Report
+from wpi.graph.report import LOADS, pass_markdown, render, render_overview, save_report
+from wpi.graph.schemas import Comparison, Overview, Report
 from wpi.graph.state import InvestigationState
 from wpi.graph.tools import TOOLS
 from wpi.llm import get_model
@@ -81,10 +85,10 @@ async def check_cwv(state: InvestigationState) -> dict:
     return {"cwv": check, "items": check.items}
 
 
-def route_gate(state: InvestigationState) -> str | list[str]:
+def route_gate(state: InvestigationState) -> list[str]:
+    # a list of names fans out: these start in the same step; PSI always runs for the overview
     if state["cwv"].outcome == "pass" and not state["force"]:
-        return "pass_report"
-    # a list of names fans out: both collectors start in the same step
+        return ["collect_psi", "pass_report"]
     return ["collect_psi", "collect_trace"]
 
 
@@ -402,6 +406,64 @@ async def write_report(state: InvestigationState) -> dict:
     save_report(state, md)
     log("write_report", f"done, {len(report.answers)} answers")
     return {"report_md": md, "report": report}
+
+
+async def draft_overview(context: HumanMessage) -> Overview:
+    model = get_model().with_structured_output(
+        Overview, method="json_schema", include_raw=True)
+    out = await model.ainvoke([SystemMessage(OVERVIEW_SYSTEM), context])
+    # same check as draft_report: repaired JSON would hide a cut-off end
+    if out["raw"].response_metadata.get("stop_reason") == "max_tokens":
+        raise ValueError("overview cut off at max_tokens")
+    if out["parsing_error"]:
+        raise out["parsing_error"]
+    return out["parsed"]
+
+
+def save_screenshot(report: dict, run_dir: Path, device: Device) -> Path | None:
+    found = final_screenshot(report)
+    if not found:
+        return None
+    mime, data = found
+    path = run_dir / LOADS / f"psi-final-{device}{mimetypes.guess_extension(mime) or ''}"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+async def write_overview(state: InvestigationState) -> Path:
+    report = read_file(state["run_dir"], f"psi-{state['device']}.json")
+    digest = build_digest(report)
+    save_json(state["run_dir"], f"psi-digest-{state['device']}.json", digest)
+    shot = save_screenshot(report, state["run_dir"], state["device"])
+    context = overview_context(state, digest, shot)
+    known = {a.id for a in digest.audits}
+    result = await draft_overview(context)
+    bad = {i for item in result.items for i in item.audit_ids} - known
+    if bad:
+        log("overview", f"retry, unknown ids {sorted(bad)}")
+        # one retry, as in write_report: the model fixes or drops each id
+        context = HumanMessage([*context.content,
+                                {"type": "text", "text": retry_text(result, bad)}])
+        result = await draft_overview(context)
+        bad = {i for item in result.items for i in item.audit_ids} - known
+    md = render_overview(result, digest, state, shot, bad)
+    return save_report(state, md, "overview")
+
+
+async def overview(state: InvestigationState) -> dict:
+    log("overview", "start")
+    if not (state["run_dir"] / f"psi-{state['device']}.json").exists():
+        log("overview", "skipped, no PageSpeed report")
+        return {}
+    # a side report: whatever goes wrong here becomes a note, never a failed investigation
+    try:
+        path = await write_overview(state)
+    except Exception as e:
+        log("overview", f"failed: {type(e).__name__}: {e}")
+        return {"notes": [f"Overview: failed ({type(e).__name__})"]}
+    log("overview", f"done, {path}")
+    return {}
 
 
 def pass_report(state: InvestigationState) -> dict:

@@ -44,3 +44,27 @@ class Answer(BaseModel):
 class Report(BaseModel):
     answers: list[Answer] = Field(
         description="One per failing metric, the clearest answer first")
+
+
+Area = Literal["performance", "caching", "images and media", "javascript", "network",
+               "page structure and accessibility", "seo", "best practices", "agent readiness"]
+
+
+class OverviewItem(BaseModel):
+    # one problem PageSpeed found: code adds the scores, the screenshot and the full audit list
+    area: Area
+    title: str = Field(description="The problem in a few words")
+    observed: str = Field(
+        description="What PageSpeed found, with its numbers, files and elements")
+    impact: str = Field(description="Why it matters for visitors, speed or search, one sentence")
+    fix: str = Field(description="What to change, concretely")
+    priority: Literal["high", "medium", "low"]
+    audit_ids: list[str] = Field(description="Ids of the audits this rests on, at least one")
+
+
+class Overview(BaseModel):
+    summary: str = Field(
+        description="First impression of the page in 2-4 sentences: what it is, what works, "
+                    "what to fix first")
+    items: list[OverviewItem] = Field(
+        description="Every problem worth fixing, most important first")
