@@ -360,7 +360,8 @@ def check_item(audit_id: str, audit: dict, page_urls: set) -> EvidenceItem:
 
 
 def check_items(lighthouse: dict) -> list[EvidenceItem]:
-    refs = [ref for category in lighthouse["categories"].values() for ref in category["auditRefs"]]
+    # performance only: accessibility, SEO and the rest go to the overview, not the investigation
+    refs = lighthouse["categories"].get("performance", {}).get("auditRefs", [])
     # metric audits are measurements and hidden ones PSI doesn't show: neither is a check
     skip = READ_AUDITS | {ref["id"] for ref in refs if ref.get("group") in ("metrics", "hidden")}
     page_urls = {lighthouse.get("finalUrl"), lighthouse.get("mainDocumentUrl")}

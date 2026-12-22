@@ -3,9 +3,10 @@ from pathlib import Path
 
 from wpi.evidence.crux import GOOD
 from wpi.evidence.models import EvidenceItem
+from wpi.evidence.psi_digest import Digest, DigestCategory
 from wpi.evidence.trace import DEVICES
 from wpi.graph.prompts import gate_line
-from wpi.graph.schemas import Answer, Report
+from wpi.graph.schemas import Answer, Overview, OverviewItem, Report
 from wpi.graph.state import InvestigationState
 
 # the scoreboard's rows: the three Core Web Vitals, then TBT, the lab's stand-in for INP
@@ -167,9 +168,69 @@ def pass_markdown(state: InvestigationState) -> str:
                       "", *p75]) + "\n"
 
 
-def save_report(state: InvestigationState, md: str) -> Path:
+def save_report(state: InvestigationState, md: str, name: str = "report") -> Path:
     # a replay adds a report next to the earlier ones instead of overwriting them
     path = state["run_dir"] / \
-        f"report-{state['device']}-{datetime.now():%H%M%S}.md"
+        f"{name}-{state['device']}-{datetime.now():%H%M%S}.md"
     path.write_text(md)
     return path
+
+
+PRIORITIES = ("high", "medium", "low")
+
+
+def score_cell(category: DigestCategory) -> str:
+    if category.passed:
+        return category.passed
+    return "—" if category.score is None else f"{round(category.score * 100)}"
+
+
+def overview_item(item: OverviewItem, titles: dict[str, str]) -> list[str]:
+    # audit titles, not ids: the reader finds them on the PSI page under the same name
+    audits = ", ".join(titles.get(i, i) for i in item.audit_ids)
+    return [f"### {item.title} · {item.priority}", "",
+            f"- **PageSpeed found:** {item.observed}", f"- **Why it matters:** {item.impact}",
+            f"- **Fix:** {item.fix}", f"- Audits: {audits}", ""]
+
+
+def flagged(digest: Digest) -> list[str]:
+    # every audit PSI listed, from code: nothing is lost when the model leaves one out
+    audits = {a.id: a for a in digest.audits}
+    lines = []
+    for category in digest.categories:
+        if not category.audit_ids:
+            continue
+        lines += [f"**{category.title}**", "", "| Audit | Rating | Result |", "|---|---|---|"]
+        lines += [f"| {audits[i].title} | {audits[i].rating} | {audits[i].result or ''} |"
+                  for i in category.audit_ids]
+        lines.append("")
+    return lines or ["Nothing flagged."]
+
+
+def render_overview(overview: Overview, digest: Digest, state: InvestigationState,
+                    shot: Path | None, bad: set[str]) -> str:
+    titles = {a.id: a.title for a in digest.audits}
+    lines = [f"# Overview: {state['url']} ({state['device']})", "",
+             f"One PageSpeed lab load (Lighthouse {digest.lighthouse}, {digest.fetched}): "
+             "lab numbers, not real visitors.", ""]
+    notes = [f"- PageSpeed: {w}" for w in digest.warnings]
+    if bad:
+        notes.append(f"- Cited audits not in this run: {', '.join(sorted(bad))}")
+    lines += [*notes, ""] if notes else []
+    lines += ["| " + " | ".join(c.title for c in digest.categories) + " |",
+              "|" + "---|" * len(digest.categories),
+              "| " + " | ".join(score_cell(c) for c in digest.categories) + " |", ""]
+    if digest.metrics:
+        lines += ["| " + " | ".join(digest.metrics) + " |", "|" + "---|" * len(digest.metrics),
+                  "| " + " | ".join(v or "—" for v in digest.metrics.values()) + " |", ""]
+    if shot:
+        lines += [f'<img src="{shot.relative_to(state["run_dir"])}" width="{FRAME_WIDTH}">', ""]
+    lines += ["## First impression", "", overview.summary, "", "## What to fix", ""]
+    # by priority first, the model's order inside each
+    for priority in PRIORITIES:
+        lines += [line for item in overview.items if item.priority == priority
+                  for line in overview_item(item, titles)]
+    if not overview.items:
+        lines += ["Nothing to fix.", ""]
+    lines += ["## Everything PageSpeed flagged", "", *flagged(digest)]
+    return "\n".join(lines).rstrip() + "\n"

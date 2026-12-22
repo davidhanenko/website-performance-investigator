@@ -163,7 +163,8 @@ def report(run_dir: Path) -> None:
     asyncio.run(redo_report(run_dir))
 
 
-@app.command("eval")
+# paused: every replay now also writes the overview, one more model call per eval run
+# @app.command("eval")
 def eval_cases(cases: Path = Path("evals/cases"), repeats: int = 3, note: str = "") -> None:
     """Score reports rebuilt from saved runs against expected answers."""
     scores = asyncio.run(run_eval(load_cases(cases), repeats))

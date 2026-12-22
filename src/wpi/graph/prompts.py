@@ -2,12 +2,13 @@ import time
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage
+from pydantic import BaseModel
 
 from wpi.config import settings
 from wpi.evidence.findings import Finding
 from wpi.evidence.loads import SLOW_INP_MS, saved_shot, slowest_click
 from wpi.evidence.models import CwvCheck, EvidenceItem
-from wpi.graph.schemas import Report
+from wpi.evidence.psi_digest import Digest
 from wpi.graph.state import InvestigationState
 from wpi.llm import image_block
 
@@ -132,6 +133,32 @@ one sentence; name a framework only if an evidence item shows it; a test whose p
 click_page is null was not checked, so it can't show the page stayed intact."""
 
 
+OVERVIEW_SYSTEM = """You write a first look at one page for its developer or owner, from \
+one PageSpeed lab run: category scores, lab metrics, and every audit PageSpeed lists as \
+failing or worth a look in performance, accessibility, best practices, SEO and agentic \
+browsing, with their rows (files, elements, sizes, cache lifetimes, reasons). A screenshot \
+shows the top of the page at the end of that load.
+
+Write:
+- summary: what the page is, what already works, and what to fix first.
+- items: each problem worth fixing, most important first. Cover every audit rated fail or \
+average. Put audits that describe one problem together in one item, such as one large file \
+that shows up in image delivery, caching and payload size. An informative audit gets an item \
+only when its rows show a real problem; skip what is neutral.
+
+Rules:
+- Numbers, files and elements only from the audits; name a file by its name and an element \
+by its label or selector.
+- Cite audit ids exactly as given, at least one per item.
+- Everything comes from one emulated lab load, not from real visitors: never say visitors \
+measurably suffer.
+- The screenshot shows only the first screen: use it to say where on the page an element is, \
+and never describe what it doesn't show.
+- priority: high when it delays the first view, blocks a group of users or hurts search; \
+low for small savings.
+- Short plain sentences, numbers with units, no audit ids in the text."""
+
+
 def gate_line(cwv: CwvCheck) -> str:
     if cwv.level == "none":
         return "Real users: no data, judge by lab numbers only."
@@ -224,7 +251,16 @@ def report_context(state: InvestigationState, found: list[Finding], metrics: set
     return "\n\n".join(p for p in parts if p)
 
 
-def retry_text(report: Report, bad: set[str]) -> str:
+def overview_context(state: InvestigationState, digest: Digest, shot: Path | None) -> HumanMessage:
+    content = [{"type": "text", "text": f"Page: {state['url']} on {state['device']}.\n\n"
+                                         f"PageSpeed digest:\n{digest.model_dump_json()}"}]
+    if shot:
+        content += [{"type": "text", "text": "The first screen at the end of PageSpeed's load:"},
+                    image_block(shot)]
+    return HumanMessage(content)
+
+
+def retry_text(report: BaseModel, bad: set[str]) -> str:
     return (f"\n\nYour report:\n{report.model_dump_json()}\n\nIt cites ids that are not in "
             f"this run: {sorted(bad)}. For each, use the right id from the material, or drop "
             "the id. Return the whole report again.")
