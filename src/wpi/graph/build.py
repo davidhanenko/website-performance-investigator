@@ -1,3 +1,4 @@
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
 
@@ -34,7 +35,7 @@ from wpi.graph.state import InvestigationState
 from wpi.graph.tools import TOOLS
 
 
-def build_graph(replay: bool):
+def build_graph(replay: bool, checkpointer: BaseCheckpointSaver | None = None):
     graph = StateGraph(InvestigationState)
 
 
@@ -85,7 +86,8 @@ def build_graph(replay: bool):
     graph.add_edge("pass_report", END)
     graph.add_edge("write_report", END)
 
-    return graph.compile()
+    # with a checkpointer the state is saved after every superstep, under the config's thread id
+    return graph.compile(checkpointer=checkpointer)
 
 
 def add_investigator(graph: StateGraph, after: str) -> None:
